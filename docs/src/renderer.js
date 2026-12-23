@@ -1,5 +1,7 @@
-// Bright toy-like 3D renderer for Plan & Push Soccer (Three.js)
+// Bright 3D renderer with First-Person Perspective (FPP) & real stadium.glb asset (Three.js)
 import * as THREE from '../vendor/three.module.js';
+import { GLTFLoader } from '../vendor/GLTFLoader.js';
+import { MeshoptDecoder } from '../vendor/meshopt_decoder.module.js';
 import {
   ACTION_COLORS,
   PHYSICS,
@@ -219,12 +221,25 @@ export class GameRenderer {
 
     this.scene = new THREE.Scene();
     this.scene.background = createSkyTexture();
-    this.scene.fog = new THREE.Fog('#c8f0ff', 58, 125);
+    this.scene.fog = new THREE.Fog('#c8f0ff', 120, 340);
 
-    this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.5, 220);
+    this.camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.25, 460);
     this.baseCamPos = new THREE.Vector3(0, 26, 23);
     this.baseCamTarget = new THREE.Vector3(0, 0, 1.0);
     this.shakeAmount = 0;
+
+    // Camera mode: 'fpp' (default immersive first-person) | 'tactical' (elevated overview)
+    this.cameraMode = 'fpp';
+    this.fppYaw = 0;
+    this.fppPitch = -0.22;
+    this.fppTargetYaw = 0;
+    this.fppTargetPitch = -0.22;
+    this.fppAutoAimActive = true;
+    this.fppCamPos = new THREE.Vector3(0, 1.9, 0);
+    this.fppInitialized = false;
+    this.onStadiumStatus = null;
+    this.stadiumRoot = null;
+    this.stadiumReady = false;
 
     this.shadowTex = createToyShadowTexture();
     this.netTex = createNetTexture();
@@ -232,6 +247,8 @@ export class GameRenderer {
 
     this.pitchGroup = new THREE.Group();
     this.scene.add(this.pitchGroup);
+    this.stadiumGroup = new THREE.Group();
+    this.scene.add(this.stadiumGroup);
     this.playersGroup = new THREE.Group();
     this.scene.add(this.playersGroup);
     this.arrowsGroup = new THREE.Group();
@@ -252,6 +269,7 @@ export class GameRenderer {
     this._setupBall();
     this._setupSelectionRings();
     this._setupBallTrail();
+    this._loadStadiumModel();
 
     this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this.raycaster = new THREE.Raycaster();
@@ -375,21 +393,184 @@ export class GameRenderer {
     this.rangeCircle.visible = false;
     this.scene.add(this.rangeCircle);
 
-    // Destination glow ring for pass / shot preview
+    // Destination glow ring & vertical light beacon for pass/shot/move preview (super legible in FPP!)
     this.destMarker = new THREE.Mesh(
-      new THREE.RingGeometry(0.42, 0.68, 28),
+      new THREE.RingGeometry(0.45, 0.78, 28),
       new THREE.MeshBasicMaterial({
         color: 0x1fd6ff,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.96,
         depthWrite: false,
       })
     );
     this.destMarker.rotation.x = -Math.PI / 2;
-    this.destMarker.position.y = 0.06;
+    this.destMarker.position.y = 0.08;
     this.destMarker.visible = false;
     this.scene.add(this.destMarker);
+
+    this.destBeacon = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.36, 2.8, 16, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x1fd6ff,
+        transparent: true,
+        opacity: 0.38,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    this.destBeacon.position.y = 1.4;
+    this.destBeacon.visible = false;
+    this.scene.add(this.destBeacon);
+
+    // Subtle ground hover reticle so aiming in FPP feels crisp and exact
+    this.hoverMarker = new THREE.Mesh(
+      new THREE.RingGeometry(0.24, 0.4, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+      })
+    );
+    this.hoverMarker.rotation.x = -Math.PI / 2;
+    this.hoverMarker.position.y = 0.07;
+    this.hoverMarker.visible = false;
+    this.scene.add(this.hoverMarker);
+  }
+
+  _loadStadiumModel() {
+    this.onStadiumStatus?.('loading');
+    const loader = new GLTFLoader();
+    if (MeshoptDecoder && MeshoptDecoder.supported) {
+      loader.setMeshoptDecoder(MeshoptDecoder);
+    }
+    loader.load(
+      './assets/stadium/stadium.glb',
+      (gltf) => {
+        const root = gltf.scene;
+        root.traverse((obj) => {
+          // Hide bundled decorative goalposts so only our interactive wider goals & foosball rails appear
+          if (obj.name && obj.name.toLowerCase().includes('goal_post')) {
+            obj.visible = false;
+          }
+          if (obj.isMesh) {
+            obj.castShadow = false;
+            obj.receiveShadow = true;
+            if (obj.material) {
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              mats.forEach((m) => {
+                if (m.transparent) return;
+                m.side = THREE.DoubleSide;
+              });
+            }
+          }
+        });
+        this.stadiumRoot = root;
+        this.stadiumGroup.add(root);
+        this.stadiumReady = true;
+        if (this.lastPitchConfig) {
+          this._fitStadiumToPitch(this.lastPitchConfig);
+        }
+        this.onStadiumStatus?.('ready');
+      },
+      undefined,
+      (err) => {
+        console.warn('Stadium GLB failed to load, keeping diorama fallback:', err);
+        this.stadiumReady = false;
+        this.onStadiumStatus?.('error');
+      }
+    );
+  }
+
+  _fitStadiumToPitch(pitch) {
+    if (!this.stadiumRoot) return;
+    // Verified world bounds of stadium.glb:
+    // Goal lines at X = ±2265.2, advertising boards at Z = ±1749.8, turf floor at Y ≈ 38.0
+    // Place stadium end walls cleanly behind the back of both goal nets so zero ad-boards intersect the goals!
+    const scaleX = (pitch.halfL + (pitch.goalDepth || 2.8) + 2.2) / 2265.2;
+    const scaleZ = (pitch.halfW + 3.2) / 1520.0;
+    const scaleY = (scaleX + scaleZ) * 0.52;
+    this.stadiumRoot.scale.set(scaleX, scaleY, scaleZ);
+    // Align original stadium floor slightly below y=0 so our checkered pitch sits cleanly on top
+    this.stadiumRoot.position.set(0, -38.8 * scaleY - 0.14, 0);
+  }
+
+  setCameraMode(mode) {
+    this.cameraMode = mode === 'tactical' ? 'tactical' : 'fpp';
+    this.camera.fov = this.cameraMode === 'fpp' ? 62 : 42;
+    this.camera.updateProjectionMatrix();
+    if (this.lastPitchConfig && this.cameraMode === 'tactical') {
+      this._updateCameraFraming(this.lastPitchConfig);
+    }
+    return this.cameraMode;
+  }
+
+  toggleCameraMode() {
+    return this.setCameraMode(this.cameraMode === 'fpp' ? 'tactical' : 'fpp');
+  }
+
+  _wrapAngle(a) {
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+  }
+
+  _lerpAngle(cur, target, alpha) {
+    const diff = this._wrapAngle(target - cur);
+    return cur + diff * alpha;
+  }
+
+  resetFppForTurn(localPlayer, ball, pitch) {
+    if (!localPlayer) return;
+    let targetYaw = localPlayer.team === 'blue' ? 0 : Math.PI;
+    let targetPitch = -0.22;
+
+    if (localPlayer.role === 'gk') {
+      targetYaw = localPlayer.team === 'blue' ? 0 : Math.PI;
+      targetPitch = -0.14;
+    } else if (ball && ball.ownerId === localPlayer.id) {
+      // Ball carrier looks straight toward the opponent's goal!
+      const goalX = (localPlayer.team === 'blue' ? 1 : -1) * pitch.halfL;
+      targetYaw = Math.atan2(0 - localPlayer.z, goalX - localPlayer.x);
+      targetPitch = -0.2;
+    } else if (ball) {
+      // Off-ball player looks straight at the ball
+      targetYaw = Math.atan2(ball.z - localPlayer.z, ball.x - localPlayer.x);
+      targetPitch = -0.22;
+    }
+
+    this.fppTargetYaw = targetYaw;
+    this.fppTargetPitch = targetPitch;
+    this.fppAutoAimActive = true;
+    if (!this.fppInitialized) {
+      this.fppYaw = targetYaw;
+      this.fppPitch = targetPitch;
+      this.fppCamPos.set(localPlayer.x, localPlayer.role === 'gk' ? 2.05 : 1.9, localPlayer.z);
+      this.fppInitialized = true;
+    }
+  }
+
+  adjustFppLook(deltaYaw, deltaPitch, isGk = false, team = 'blue') {
+    this.fppAutoAimActive = false;
+    this.fppYaw = this._wrapAngle(this.fppYaw + deltaYaw);
+    this.fppPitch = clamp(this.fppPitch + deltaPitch, -0.72, 0.34);
+
+    if (isGk) {
+      const baseForward = team === 'blue' ? 0 : Math.PI;
+      const rel = this._wrapAngle(this.fppYaw - baseForward);
+      this.fppYaw = this._wrapAngle(baseForward + clamp(rel, -1.2, 1.2));
+    }
+  }
+
+  setHoverPoint(pt) {
+    if (!pt) {
+      this.hoverMarker.visible = false;
+      return;
+    }
+    this.hoverMarker.visible = true;
+    this.hoverMarker.position.set(pt.x, 0.075, pt.z);
   }
 
   _setupBallTrail() {
@@ -434,21 +615,13 @@ export class GameRenderer {
     turf.receiveShadow = true;
     this.pitchGroup.add(turf);
 
-    // Outer diorama grass island base (floating chunky toy plinth!)
-    const islandGeo = new THREE.BoxGeometry(L + 16.5, 2.6, W + 19.0);
+    // Ground base apron (sits under turf & stadium)
+    const islandGeo = new THREE.BoxGeometry(L + 16.5, 2.2, W + 19.0);
     const islandMat = new THREE.MeshStandardMaterial({ color: 0x3fa64a, roughness: 0.9 });
     const island = new THREE.Mesh(islandGeo, islandMat);
-    island.position.y = -1.32;
+    island.position.y = -1.22;
     island.receiveShadow = true;
     this.pitchGroup.add(island);
-
-    // Earthy toy block layer beneath grass
-    const earth = new THREE.Mesh(
-      new THREE.BoxGeometry(L + 15.6, 3.0, W + 18.0),
-      new THREE.MeshStandardMaterial({ color: 0x8b6240, roughness: 0.95 })
-    );
-    earth.position.y = -4.05;
-    this.pitchGroup.add(earth);
 
     // 2. Bouncy glossy arena bumper walls
     const wallH = 0.92;
@@ -515,19 +688,10 @@ export class GameRenderer {
       this._buildGoalAndRail(pitch, sx);
     }
 
-    // 4. Cute toy bleachers with bobbing colorful spectator pegs
-    this._buildToyBleachers(pitch);
-
-    // 5. Stylized low-poly trees around corners
-    const treeCoords = [
-      [-pitch.halfL - 3.6, -pitch.halfW - 3.2],
-      [pitch.halfL + 3.6, -pitch.halfW - 3.2],
-      [-pitch.halfL - 4.0, pitch.halfW + 3.0],
-      [pitch.halfL + 4.0, pitch.halfW + 3.0],
-      [-pitch.halfL - 4.4, 0],
-      [pitch.halfL + 4.4, 0],
-    ];
-    treeCoords.forEach(([tx, tz], i) => this._buildToyTree(tx, tz, 0.9 + (i % 2) * 0.25));
+    // Scale and fit imported 3D stadium cleanly around the dynamic pitch!
+    if (this.stadiumReady) {
+      this._fitStadiumToPitch(pitch);
+    }
 
     // Update optimal framing camera & shadow frustum for this pitch size
     if (this.sunLight) {
@@ -894,11 +1058,20 @@ export class GameRenderer {
               : 0xffffff;
 
     const table = buildArcLengthTable(plan.p0, plan.p1, plan.p2, 28);
-    const pts = table.getPolyline(24).map((pt) => new THREE.Vector3(pt.x, isLocalHuman ? 0.11 : 0.08, pt.z));
+    const isShoot = plan.action === 'shoot';
+    const baseY = isLocalHuman ? 0.3 : 0.24;
+    const pts = [];
+    const poly = table.getPolyline(24);
+    for (let i = 0; i < poly.length; i++) {
+      const frac = i / (poly.length - 1);
+      // Slight parabolic loft on shots & passes makes trajectories pop clearly in FPP!
+      const loft = isShoot ? Math.sin(frac * Math.PI) * 0.72 : Math.sin(frac * Math.PI) * 0.2;
+      pts.push(new THREE.Vector3(poly[i].x, baseY + loft, poly[i].z));
+    }
     const curve = new THREE.CatmullRomCurve3(pts);
 
-    const radius = isLocalHuman ? (plan.action === 'shoot' ? 0.14 : 0.11) : 0.075;
-    const opacity = isLocalHuman ? (isPreview ? 0.96 : 0.88) : 0.5;
+    const radius = isLocalHuman ? (isShoot ? 0.16 : 0.13) : 0.095;
+    const opacity = isLocalHuman ? (isPreview ? 0.98 : 0.92) : 0.7;
     const mat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
@@ -911,27 +1084,31 @@ export class GameRenderer {
 
     // Arrowhead cone at tip
     const endSample = table.sampleAtDistance(table.totalLength);
-    const head = new THREE.Mesh(new THREE.ConeGeometry(radius * 2.55, radius * 5.2, 10), mat);
-    head.position.set(endSample.x, isLocalHuman ? 0.13 : 0.1, endSample.z);
+    const head = new THREE.Mesh(new THREE.ConeGeometry(radius * 2.6, radius * 5.2, 10), mat);
+    head.position.set(endSample.x, baseY + 0.04, endSample.z);
     // Align cone tip (+Y) with tangent direction (tx, 0, tz)
     const dir = new THREE.Vector3(endSample.tx, 0, endSample.tz).normalize();
     head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
     group.add(head);
 
-    // Subtle chevron beads along path for motion feel
-    if (isLocalHuman) {
-      const beadCount = Math.max(2, Math.floor(table.totalLength / 1.9));
-      const beadGeo = new THREE.SphereGeometry(radius * 1.45, 8, 6);
-      for (let i = 1; i < beadCount; i++) {
-        const s = ((i / beadCount + (this.time * 0.55) % 1) % 1) * table.totalLength;
-        const p = table.sampleAtDistance(s);
-        const bead = new THREE.Mesh(
-          beadGeo,
-          new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false })
-        );
-        bead.position.set(p.x, 0.14, p.z);
-        group.add(bead);
-      }
+    // Moving bright bead markers along curve (great depth cues in FPP!)
+    const beadCount = Math.max(2, Math.floor(table.totalLength / 1.9));
+    const beadGeo = new THREE.SphereGeometry(radius * (isLocalHuman ? 1.5 : 1.25), 8, 6);
+    for (let i = 1; i < beadCount; i++) {
+      const f = (i / beadCount + (this.time * 0.55) % 1) % 1;
+      const p = table.sampleAtDistance(f * table.totalLength);
+      const loft = isShoot ? Math.sin(f * Math.PI) * 0.72 : Math.sin(f * Math.PI) * 0.2;
+      const bead = new THREE.Mesh(
+        beadGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: isLocalHuman ? 0.95 : 0.72,
+          depthWrite: false,
+        })
+      );
+      bead.position.set(p.x, baseY + loft + 0.02, p.z);
+      group.add(bead);
     }
 
     return group;
@@ -980,38 +1157,79 @@ export class GameRenderer {
 
     this.rebuildPitch(snapshot.pitch);
 
-    // Gently orbit camera on Main Menu diorama!
+    const localPlayer = snapshot.players.find((p) => p.id === localPlayerId) || null;
+    const isFppMatch = mode === 'match' && this.cameraMode === 'fpp' && Boolean(localPlayer);
+
+    // Camera positioning: Menu orbit, FPP gameplay (default), or Tactical overview (V toggle)
+    let sx = 0;
+    let sy = 0;
+    if (this.shakeAmount > 0.005) {
+      sx = (Math.random() - 0.5) * this.shakeAmount;
+      sy = (Math.random() - 0.5) * this.shakeAmount;
+      this.shakeAmount = Math.max(0, this.shakeAmount - dt * 2.8);
+    }
+
     if (mode === 'menu') {
       const swayX = Math.sin(this.time * 0.28) * 6.5;
       const swayZ = Math.cos(this.time * 0.22) * 2.5;
-      this.camera.position.set(this.baseCamPos.x + swayX, this.baseCamPos.y - 1.5, this.baseCamPos.z + swayZ);
-      this.camera.lookAt(0, 0, 0);
+      this.camera.fov = 44;
+      this.camera.updateProjectionMatrix();
+      this.camera.position.set(this.baseCamPos.x + swayX, Math.max(13, this.baseCamPos.y * 0.62), Math.max(16, this.baseCamPos.z * 0.68) + swayZ);
+      this.camera.lookAt(0, 1.0, 0);
+    } else if (isFppMatch) {
+      if (this.camera.fov !== 62) {
+        this.camera.fov = 62;
+        this.camera.updateProjectionMatrix();
+      }
+      const eyeY = localPlayer.role === 'gk' ? 2.05 : 1.92;
+      const desiredPos = new THREE.Vector3(localPlayer.x, eyeY, localPlayer.z);
+      const posAlpha = 1 - Math.exp(-14 * dt);
+      this.fppCamPos.lerp(desiredPos, posAlpha);
+
+      if (snapshot.phase === 'plan') {
+        if (this.fppAutoAimActive) {
+          const rotAlpha = 1 - Math.exp(-7.5 * dt);
+          this.fppYaw = this._lerpAngle(this.fppYaw, this.fppTargetYaw, rotAlpha);
+          this.fppPitch += (this.fppTargetPitch - this.fppPitch) * rotAlpha;
+        }
+      } else if (snapshot.phase === 'push' || snapshot.phase === 'goal') {
+        if (localPlayer.role === 'outfield') {
+          const spd = Math.hypot(localPlayer.vx || 0, localPlayer.vz || 0);
+          let steerYaw = null;
+          if (spd > 1.2) {
+            steerYaw = Math.atan2(localPlayer.vz, localPlayer.vx);
+          } else {
+            steerYaw = Math.atan2(snapshot.ball.z - localPlayer.z, snapshot.ball.x - localPlayer.x);
+          }
+          if (this.fppAutoAimActive || spd > 1.2) {
+            this.fppYaw = this._lerpAngle(this.fppYaw, steerYaw, 1 - Math.exp(-4.0 * dt));
+            this.fppPitch += (-0.18 - this.fppPitch) * (1 - Math.exp(-4.0 * dt));
+          }
+        }
+      }
+
+      const lookX = this.fppCamPos.x + Math.cos(this.fppYaw) * Math.cos(this.fppPitch) * 10;
+      const lookY = this.fppCamPos.y + Math.sin(this.fppPitch) * 10;
+      const lookZ = this.fppCamPos.z + Math.sin(this.fppYaw) * Math.cos(this.fppPitch) * 10;
+      this.camera.position.set(this.fppCamPos.x + sx * 0.45, this.fppCamPos.y + sy * 0.45, this.fppCamPos.z);
+      this.camera.lookAt(lookX, lookY, lookZ);
     } else {
-      let sx = 0;
-      let sy = 0;
-      if (this.shakeAmount > 0.005) {
-        sx = (Math.random() - 0.5) * this.shakeAmount;
-        sy = (Math.random() - 0.5) * this.shakeAmount;
-        this.shakeAmount = Math.max(0, this.shakeAmount - dt * 2.8);
+      if (this.camera.fov !== 42) {
+        this.camera.fov = 42;
+        this.camera.updateProjectionMatrix();
       }
       this.camera.position.set(this.baseCamPos.x + sx, this.baseCamPos.y + sy, this.baseCamPos.z);
       this.camera.lookAt(this.baseCamTarget);
     }
 
-    // Animate puffy clouds & cheering crowd pegs
+    // Animate puffy clouds
     for (const cloud of this.cloudsGroup.children) {
       cloud.position.x += cloud.userData.speed * dt;
       if (cloud.position.x > 55) cloud.position.x = -55;
     }
-    const cheerBoost = snapshot.phase === 'goal' ? 0.52 : 0.1;
-    const cheerSpd = snapshot.phase === 'goal' ? 12.0 : 2.6;
-    for (const peg of this.crowdPegs) {
-      peg.position.y = peg.userData.baseY + Math.abs(Math.sin(this.time * cheerSpd + peg.userData.phase)) * cheerBoost;
-    }
 
     // Sync players
     const activeIds = new Set();
-    const localPlayer = snapshot.players.find((p) => p.id === localPlayerId) || null;
     for (const p of snapshot.players) {
       activeIds.add(p.id);
       let mesh = this.playerMeshes.get(p.id);
@@ -1021,6 +1239,9 @@ export class GameRenderer {
         this.playersGroup.add(mesh);
         this.playerMeshes.set(p.id, mesh);
       }
+
+      // Hide own character mesh while looking out of their eyes in FPP!
+      mesh.visible = !(isFppMatch && p.id === localPlayerId);
 
       mesh.position.set(p.x, 0, p.z);
       const { rig, leftFoot, rightFoot } = mesh.userData;
@@ -1132,9 +1353,13 @@ export class GameRenderer {
       this.arrowsGroup.remove(this.arrowsGroup.children[0]);
     }
     this.destMarker.visible = false;
+    this.destBeacon.visible = false;
+    if (mode !== 'match' || snapshot.phase !== 'plan') {
+      this.hoverMarker.visible = false;
+    }
 
     if (mode === 'match' && snapshot.phase === 'plan') {
-      // Draw teammate plans (translucent, never enemy plans!)
+      // Draw teammate plans (elevated & clearly visible in FPP, never enemy plans!)
       for (const p of snapshot.players) {
         if (!p.plan || p.id === localPlayerId) continue;
         if (localPlayer && p.team !== localPlayer.team) continue;
@@ -1148,10 +1373,7 @@ export class GameRenderer {
         const arr = this._buildTrajectoryArrow(shownPlan, true, Boolean(previewPlan));
         this.arrowsGroup.add(arr);
 
-        // Glowing destination marker for pass/shoot/move target
-        this.destMarker.visible = true;
-        this.destMarker.position.set(shownPlan.p2.x, 0.055, shownPlan.p2.z);
-        this.destMarker.scale.setScalar(1 + Math.sin(this.time * 8.0) * 0.14);
+        // Glowing destination marker + vertical light beacon (super readable at eye level!)
         const dColor =
           shownPlan.action === 'shoot'
             ? ACTION_COLORS.shoot
@@ -1160,7 +1382,15 @@ export class GameRenderer {
               : shownPlan.action === 'dribble'
                 ? ACTION_COLORS.dribble
                 : 0x00f0ff;
+        this.destMarker.visible = true;
+        this.destMarker.position.set(shownPlan.p2.x, 0.09, shownPlan.p2.z);
+        this.destMarker.scale.setScalar(1 + Math.sin(this.time * 8.0) * 0.16);
         this.destMarker.material.color.setHex(dColor);
+
+        this.destBeacon.visible = true;
+        this.destBeacon.position.set(shownPlan.p2.x, 1.4, shownPlan.p2.z);
+        this.destBeacon.material.color.setHex(dColor);
+        this.destBeacon.material.opacity = 0.28 + Math.sin(this.time * 6.0) * 0.1;
       }
     }
 
@@ -1210,6 +1440,10 @@ export class GameRenderer {
     const seen = new Set();
     const v = new THREE.Vector3();
 
+    const camDir = new THREE.Vector3();
+    this.camera.getWorldDirection(camDir);
+    const toTarget = new THREE.Vector3();
+
     for (const p of snapshot.players) {
       seen.add(p.id);
       let el = this.labelEls.get(p.id);
@@ -1221,12 +1455,20 @@ export class GameRenderer {
       }
 
       const isYou = p.id === localPlayerId;
+      // Hide our own floating tag when inside our own FPP eyes
+      if (isYou && this.cameraMode === 'fpp') {
+        el.style.display = 'none';
+        continue;
+      }
+
       el.className = `player-tag ${p.team}${isYou ? ' is-you' : ''}${p.role === 'gk' ? ' is-gk' : ''}`;
       el.textContent = isYou ? (p.role === 'gk' ? 'YOU • GK' : 'YOU') : p.name;
 
-      v.set(p.x, p.role === 'gk' ? 2.45 : 2.35, p.z);
+      v.set(p.x, p.role === 'gk' ? 2.5 : 2.38, p.z);
+      toTarget.subVectors(v, this.camera.position);
+      const inFront = toTarget.dot(camDir) > 0.2;
       v.project(this.camera);
-      if (v.z > 1) {
+      if (!inFront || v.z > 1 || v.z < -1) {
         el.style.display = 'none';
       } else {
         el.style.display = 'block';

@@ -645,28 +645,33 @@ export class MatchSimulation {
       gk.x = railX;
       gk.facing = gk.team === 'blue' ? 0 : Math.PI;
 
-      // Bot GK reacts to delayed ball state (200ms human-like reaction delay) with the exact same speed & inertia!
+      // Bot GK cuts the angle strictly on the Ball <-> Goal Center line
+      // with the exact same slower speed, smooth inertia, and 200ms human-like reaction delay!
       if (gk.isBot) {
         const dBall = this._getDelayedBall(PHYSICS.GK_AI_REACTION_DELAY);
-        let predictedZ = dBall.z;
-        const headingToward = (gk.team === 'blue' && dBall.vx < -1.2) || (gk.team === 'red' && dBall.vx > 1.2);
+        const goalX = sign * this.pitch.halfL; // Blue: -halfL, Red: +halfL
+        const denom = dBall.x - goalX;
+        let targetZ = 0;
+
+        if (Math.abs(denom) > 0.2 && Math.sign(denom) === -sign) {
+          // Straight line intersection between (goalX, 0) and (dBall.x, dBall.z) on x = railX
+          const t = clamp((railX - goalX) / denom, 0, 1);
+          targetZ = clamp(dBall.z * t, -maxZ, maxZ);
+        } else {
+          // Ball is behind/on the rail edge: protect near side safely
+          targetZ = clamp(dBall.z, -maxZ, maxZ);
+        }
+
+        // Occasional smart dive on fast shots heading straight toward the goal
+        const headingToward = (gk.team === 'blue' && dBall.vx < -15.5) || (gk.team === 'red' && dBall.vx > 15.5);
         if (headingToward) {
           const timeToGoal = Math.abs((railX - dBall.x) / (dBall.vx || -1));
-          if (timeToGoal < 1.15) {
-            predictedZ = dBall.z + dBall.vz * timeToGoal * 0.82;
-            // Slight playful imperfection so placed corner & curved shots reward skill
-            predictedZ += Math.sin(this.simTime * 2.9 + (gk.team === 'blue' ? 0 : 1.7)) * 0.28;
-            if (
-              Math.abs(dBall.vx) > 15.5 &&
-              Math.abs(predictedZ - gk.z) > 1.45 &&
-              timeToGoal < 0.48 &&
-              gk.gkDiveCooldown <= 0
-            ) {
-              this._triggerGkDive(gk, Math.sign(predictedZ - gk.z));
-            }
+          if (timeToGoal < 0.45 && Math.abs(targetZ - gk.z) > 1.15 && gk.gkDiveCooldown <= 0) {
+            this._triggerGkDive(gk, Math.sign(targetZ - gk.z));
           }
         }
-        gk.gkTargetZ = clamp(predictedZ, -maxZ, maxZ);
+
+        gk.gkTargetZ = targetZ;
         gk.gkUseTarget = true;
       }
 

@@ -1,14 +1,22 @@
-// Mouse trajectory drawing (with subtle curve clamping) & real-time Goalkeeper controls
+// FPP + Tactical controls:
+// - Left-Click + Drag: draw straight or subtle curved trajectories on the 3D pitch plane
+// - Right-Click + Drag (or Q/E keys): smoothly look around in FPP without breaking arrow drawing
+// - Mouse Wheel: fine-tune subtle curve bend
+// - V key: toggle FPP <-> Tactical overview camera
+// - Goalkeeper FPP: A/D or Left/Right slide left/right naturally relative to keeper's eyes!
 import { clamp, fitSubtleCurveFromStroke } from './math.js';
 
 export class InputController {
   constructor(canvas, renderer, callbacks) {
     this.canvas = canvas;
     this.renderer = renderer;
-    this.callbacks = callbacks; // { getContext, onPlanChange, onReadyToggle, onGkInput, onActionChange }
+    this.callbacks = callbacks; // { getContext, onPlanChange, onReadyToggle, onGkInput, onActionChange, onToggleCamera }
 
     this.selectedAction = 'shoot';
     this.isDragging = false;
+    this.isLooking = false;
+    this.lastLookX = 0;
+    this.lastLookY = 0;
     this.strokePoints = [];
     this.extraBend = 0;
     this.previewPlan = null;
@@ -49,6 +57,7 @@ export class InputController {
     this.strokePoints = [];
     this.extraBend = 0;
     this.previewPlan = null;
+    this.renderer.setHoverPoint(null);
   }
 
   setAction(action) {
@@ -116,9 +125,18 @@ export class InputController {
     const ctx = this.callbacks.getContext();
     if (!ctx || !ctx.active || !ctx.localPlayer) return;
 
-    // Right click triggers GK dive!
-    if (e.button === 2 && ctx.localPlayer.role === 'gk') {
-      this.callbacks.onGkInput({ dive: true });
+    // Right-Click + Drag smoothly looks around in FPP (both Outfield & GK, never breaks Left-Click arrows!)
+    if (e.button === 2) {
+      if (this.renderer.cameraMode === 'fpp') {
+        this.isLooking = true;
+        this.lastLookX = e.clientX;
+        this.lastLookY = e.clientY;
+        return;
+      }
+      // In Tactical mode, right-click still dives for GK
+      if (ctx.localPlayer.role === 'gk') {
+        this.callbacks.onGkInput({ dive: true });
+      }
       return;
     }
     if (e.button !== 0) return;
@@ -126,7 +144,7 @@ export class InputController {
     const pt = this.renderer.screenToGround(e.clientX, e.clientY);
     if (!pt) return;
 
-    // Real-time Goalkeeper rail control via mouse drag (works in BOTH PLAN and PUSH!)
+    // Real-time Goalkeeper rail control via left-click drag (works in BOTH PLAN and PUSH!)
     if (ctx.localPlayer.role === 'gk') {
       this.gkPointerActive = true;
       this.callbacks.onGkInput({ targetZ: pt.z });
@@ -146,8 +164,32 @@ export class InputController {
     const ctx = this.callbacks.getContext();
     if (!ctx || !ctx.active || !ctx.localPlayer) return;
 
+    // Smooth FPP look-around on Right-Click + Drag
+    if (this.isLooking && this.renderer.cameraMode === 'fpp') {
+      const dx = e.clientX - this.lastLookX;
+      const dy = e.clientY - this.lastLookY;
+      this.lastLookX = e.clientX;
+      this.lastLookY = e.clientY;
+      this.renderer.adjustFppLook(
+        dx * 0.0052,
+        -dy * 0.0042,
+        ctx.localPlayer.role === 'gk',
+        ctx.localPlayer.team
+      );
+      return;
+    }
+
     const pt = this.renderer.screenToGround(e.clientX, e.clientY);
-    if (!pt) return;
+    if (!pt) {
+      this.renderer.setHoverPoint(null);
+      return;
+    }
+
+    if (ctx.phase === 'plan' && ctx.localPlayer.role === 'outfield') {
+      this.renderer.setHoverPoint(pt);
+    } else {
+      this.renderer.setHoverPoint(null);
+    }
 
     if (ctx.localPlayer.role === 'gk' && this.gkPointerActive) {
       this.callbacks.onGkInput({ targetZ: pt.z });
@@ -165,7 +207,10 @@ export class InputController {
     }
   }
 
-  _handlePointerUp() {
+  _handlePointerUp(e) {
+    if (e.button === 2 && this.isLooking) {
+      this.isLooking = false;
+    }
     if (this.gkPointerActive) {
       this.gkPointerActive = false;
     }
@@ -197,6 +242,11 @@ export class InputController {
     const ctx = this.callbacks.getContext();
     if (!ctx || !ctx.active || !ctx.localPlayer) return;
 
+    if (code === 'KeyV') {
+      this.callbacks.onToggleCamera?.();
+      return;
+    }
+
     if (ctx.localPlayer.role === 'gk') {
       if (code === 'Space') {
         e.preventDefault();
@@ -209,8 +259,6 @@ export class InputController {
     if (code === 'Digit1' && ctx.isCarrier) this.setAction('shoot');
     else if (code === 'Digit2' && ctx.isCarrier) this.setAction('pass');
     else if (code === 'Digit3' && ctx.isCarrier) this.setAction('dribble');
-    else if (code === 'KeyQ') this.nudgeBend(0.28);
-    else if (code === 'KeyE') this.nudgeBend(-0.28);
     else if (code === 'Space' && ctx.phase === 'plan') {
       e.preventDefault();
       this.callbacks.onReadyToggle();
@@ -221,17 +269,42 @@ export class InputController {
     this.keys.delete(e.code);
   }
 
-  pollContinuous() {
+  pollContinuous(dt = 1 / 60) {
     const ctx = this.callbacks.getContext();
-    if (!ctx || !ctx.active || !ctx.localPlayer || ctx.localPlayer.role !== 'gk') return;
+    if (!ctx || !ctx.active || !ctx.localPlayer) return;
+
+    // Smooth Q/E look-around panning in FPP for both Outfield & GK
+    if (this.renderer.cameraMode === 'fpp') {
+      let yawDelta = 0;
+      if (this.keys.has('KeyQ')) yawDelta -= 1.85 * dt;
+      if (this.keys.has('KeyE')) yawDelta += 1.85 * dt;
+      if (yawDelta !== 0) {
+        this.renderer.adjustFppLook(yawDelta, 0, ctx.localPlayer.role === 'gk', ctx.localPlayer.team);
+      }
+    }
+
+    if (ctx.localPlayer.role !== 'gk') return;
 
     let dir = 0;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) dir -= 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) dir += 1;
-    // Also support A/D gently for comfort along screen axis
-    if (dir === 0) {
-      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) dir -= 1;
-      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) dir += 1;
+    if (this.renderer.cameraMode === 'fpp') {
+      // Natural left/right relative to the Goalkeeper's own first-person view!
+      // Blue GK faces +X: Left = -Z (-1), Right = +Z (+1)
+      // Red GK faces -X:  Left = +Z (+1), Right = -Z (-1)
+      const leftSign = ctx.localPlayer.team === 'blue' ? -1 : 1;
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) dir += leftSign;
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) dir -= leftSign;
+      if (dir === 0) {
+        if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) dir += leftSign;
+        if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) dir -= leftSign;
+      }
+    } else {
+      // Tactical broadcast view
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) dir -= 1;
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) dir += 1;
+      if (dir === 0) {
+        if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) dir -= 1;
+        if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) dir += 1;
+      }
     }
 
     if (dir !== 0 || this.lastGkDir !== 0) {
