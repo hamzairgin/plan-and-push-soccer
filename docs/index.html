@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Plan &amp; Push Soccer 3D</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <div id="label-layer"></div>
+
+  <!-- ========== MAIN MENU OVERLAY ========== -->
+  <div id="menu-screen" class="overlay">
+    <div class="menu-card glass-panel">
+      <div class="title-badge">3D SIMULTANEOUS ARCADE SOCCER</div>
+      <h1 class="game-title">PLAN <span class="amp">&amp;</span> PUSH<span class="sub-word">SOCCER</span></h1>
+
+      <div class="menu-section">
+        <div class="section-label">MATCH SIZE</div>
+        <div class="size-pills" id="menu-size-pills">
+          <button class="pill-btn" data-size="2">2v2</button>
+          <button class="pill-btn active" data-size="3">3v3</button>
+          <button class="pill-btn" data-size="4">4v4</button>
+          <button class="pill-btn" data-size="5">5v5</button>
+        </div>
+        <div id="menu-size-desc" class="size-desc">1 GK + 2 Outfield • 1.25x Medium Pitch</div>
+      </div>
+
+      <div class="mode-buttons">
+        <button id="btn-open-training" class="cta-btn btn-emerald">
+          <span class="btn-icon">⚽</span> Training
+          <span class="btn-sub">Play vs. Bots</span>
+        </button>
+        <button id="btn-open-online" class="cta-btn btn-blue">
+          <span class="btn-icon">🌐</span> Online Multiplayer
+          <span class="btn-sub">P2P WebRTC • No Server</span>
+        </button>
+      </div>
+
+      <div class="controls-strip">
+        <span><b>Outfield:</b> Drag to curve • <b>1/2/3</b> Shoot/Pass/Dribble</span>
+        <span><b>GK (Live!):</b> W/S or Drag • <b>Space</b> Dive</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== TRAINING SETUP OVERLAY ========== -->
+  <div id="training-screen" class="overlay hidden">
+    <div class="modal-card glass-panel">
+      <h2 class="modal-title">⚽ Training Mode</h2>
+      <div class="menu-section">
+        <div class="section-label">MATCH SIZE</div>
+        <div class="size-pills" id="train-size-pills">
+          <button class="pill-btn" data-size="2">2v2</button>
+          <button class="pill-btn active" data-size="3">3v3</button>
+          <button class="pill-btn" data-size="4">4v4</button>
+          <button class="pill-btn" data-size="5">5v5</button>
+        </div>
+      </div>
+
+      <div class="row-two">
+        <div class="menu-section">
+          <div class="section-label">YOUR TEAM</div>
+          <div class="toggle-group" id="train-team-toggle">
+            <button class="toggle-btn blue active" data-team="blue">Blue</button>
+            <button class="toggle-btn red" data-team="red">Red</button>
+          </div>
+        </div>
+        <div class="menu-section">
+          <div class="section-label">YOUR ROLE</div>
+          <div class="toggle-group" id="train-role-toggle">
+            <button class="toggle-btn active" data-role="outfield">Outfield</button>
+            <button class="toggle-btn" data-role="gk">Goalkeeper</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="tip-box">
+        AI teammates show their planned arrows during <b>PLAN!</b> Goalkeepers slide live along the foosball rail during both <b>PLAN!</b> and <b>PUSH!</b>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-train-back" class="sec-btn">Back</button>
+        <button id="btn-train-start" class="cta-btn btn-orange small-cta">Kick Off!</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== ONLINE HUB OVERLAY (PEERJS P2P) ========== -->
+  <div id="online-screen" class="overlay hidden">
+    <div class="modal-card glass-panel wide-card">
+      <h2 class="modal-title">🌐 Online Multiplayer <span class="vis-badge host">PEERJS P2P</span></h2>
+
+      <div class="online-top-row">
+        <div class="input-group">
+          <label for="player-name-input">NICKNAME</label>
+          <input id="player-name-input" type="text" maxlength="14" value="Striker" placeholder="Your name" />
+        </div>
+        <div class="input-group">
+          <label for="room-code-input">JOIN BY ROOM CODE</label>
+          <div class="join-inline">
+            <input id="room-code-input" type="text" maxlength="4" placeholder="ABCD" />
+            <button id="btn-join-code" class="sec-btn accent-btn">Join</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="menu-section p2p-host-card">
+        <div class="section-label">HOST A NEW ROOM (YOUR BROWSER RUNS THE MATCH)</div>
+        <div class="online-create-row">
+          <div class="size-pills" id="online-size-pills">
+            <button class="pill-btn" data-size="2">2v2</button>
+            <button class="pill-btn active" data-size="3">3v3</button>
+            <button class="pill-btn" data-size="4">4v4</button>
+            <button class="pill-btn" data-size="5">5v5</button>
+          </div>
+          <button id="btn-create-room" class="cta-btn btn-emerald tiny-cta">+ Create Room (Host)</button>
+        </div>
+      </div>
+
+      <div class="tip-box" style="margin-bottom:8px;">
+        Direct browser-to-browser <b>WebRTC (PeerJS)</b> — zero backend servers needed! Click <b>Copy Invite Link</b> in the lobby to send friends a one-click join link.
+      </div>
+
+      <div id="p2p-status" class="p2p-status hidden"></div>
+      <div id="online-error" class="error-toast hidden"></div>
+
+      <div class="modal-actions">
+        <button id="btn-online-back" class="sec-btn">Back</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== ONLINE LOBBY OVERLAY ========== -->
+  <div id="lobby-screen" class="overlay hidden">
+    <div class="modal-card glass-panel wide-card">
+      <div class="lobby-header">
+        <div>
+          <h2 class="modal-title" style="margin:0;display:flex;align-items:center;gap:8px;">
+            Match Lobby
+            <span id="lobby-role-badge" class="vis-badge host">P2P HOST</span>
+          </h2>
+          <div id="lobby-status-text" class="lobby-sub">Pick your team &amp; role slot</div>
+        </div>
+        <div class="lobby-code-actions">
+          <button id="btn-copy-invite" class="sec-btn invite-btn">🔗 Copy Invite Link</button>
+          <div class="room-code-box">
+            <span class="code-label">ROOM CODE</span>
+            <span id="lobby-room-code" class="code-value">----</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="lobby-name-row">
+        <label for="lobby-name-input">YOUR NAME:</label>
+        <input id="lobby-name-input" type="text" maxlength="14" value="Striker" placeholder="Enter nickname" />
+        <button id="btn-lobby-name-save" class="sec-btn" style="padding:6px 12px;font-size:12px;">Update</button>
+      </div>
+
+      <div id="lobby-host-controls" class="host-bar">
+        <div class="host-size-wrap">
+          <span class="section-label" style="margin:0;">SIZE:</span>
+          <div class="size-pills compact" id="lobby-size-pills">
+            <button class="pill-btn" data-size="2">2v2</button>
+            <button class="pill-btn active" data-size="3">3v3</button>
+            <button class="pill-btn" data-size="4">4v4</button>
+            <button class="pill-btn" data-size="5">5v5</button>
+          </div>
+        </div>
+        <div class="host-checks">
+          <label class="bot-toggle">
+            <input id="lobby-fill-bots" type="checkbox" checked />
+            <span>AI Bot Fill</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="teams-grid">
+        <div class="team-col blue-col">
+          <div class="team-col-title">BLUE TEAM</div>
+          <div id="lobby-blue-slots" class="slots-list"></div>
+        </div>
+        <div class="team-col red-col">
+          <div class="team-col-title">RED TEAM</div>
+          <div id="lobby-red-slots" class="slots-list"></div>
+        </div>
+      </div>
+
+      <div id="lobby-error" class="error-toast hidden"></div>
+
+      <div class="modal-actions">
+        <button id="btn-lobby-leave" class="sec-btn">Leave Lobby</button>
+        <button id="btn-lobby-start" class="cta-btn btn-orange small-cta">Start Match!</button>
+        <div id="lobby-waiting-badge" class="waiting-badge hidden">Waiting for host to start…</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== IN-MATCH HUD ========== -->
+  <div id="match-hud" class="hud hidden">
+    <!-- Top-Left Scoreboard -->
+    <div class="scoreboard">
+      <div class="score-team blue-side">
+        <span class="score-label">BLUE</span>
+        <span id="score-blue" class="score-num">0</span>
+      </div>
+      <div class="score-mid">
+        <span id="hud-mode-badge" class="mini-badge">3v3</span>
+        <span id="hud-turn" class="turn-text">Turn 1</span>
+      </div>
+      <div class="score-team red-side">
+        <span id="score-red" class="score-num">0</span>
+        <span class="score-label">RED</span>
+      </div>
+    </div>
+
+    <!-- Top-Center Phase Banner -->
+    <div id="phase-banner" class="phase-banner phase-plan">
+      <div class="phase-row">
+        <span id="phase-text" class="phase-text">PLAN!</span>
+        <span id="phase-time" class="phase-time">6.0</span>
+      </div>
+      <div class="phase-bar-bg">
+        <div id="phase-bar-fill" class="phase-bar-fill"></div>
+      </div>
+    </div>
+
+    <!-- Top-Right Utilities -->
+    <div class="hud-utils">
+      <button id="btn-mute" class="icon-btn" title="Toggle Sound">🔊</button>
+      <button id="btn-exit-match" class="icon-btn" title="Exit to Menu">✕</button>
+    </div>
+
+    <!-- Goal Splash Banner -->
+    <div id="goal-splash" class="goal-splash hidden">
+      <div id="goal-splash-text" class="goal-splash-text">GOAL!</div>
+      <div id="goal-splash-sub" class="goal-splash-sub">BLUE SCORES!</div>
+    </div>
+
+    <!-- Bottom-Center Controls Bar -->
+    <div id="control-bar" class="control-bar">
+      <!-- Ball Carrier Actions -->
+      <div id="carrier-actions" class="bar-group hidden">
+        <button class="action-btn shoot active" data-action="shoot">
+          <kbd>1</kbd> 🚀 SHOOT
+        </button>
+        <button class="action-btn pass" data-action="pass">
+          <kbd>2</kbd> 🎯 PASS
+        </button>
+        <button class="action-btn dribble" data-action="dribble">
+          <kbd>3</kbd> ⚡ DRIBBLE
+        </button>
+        <span class="hint-chip">Drag to curve • Q/E bend</span>
+        <button id="btn-ready-carrier" class="ready-btn">READY! <kbd>Space</kbd></button>
+      </div>
+
+      <!-- Off-ball Outfield Movement -->
+      <div id="offball-actions" class="bar-group hidden">
+        <div class="role-pill">🏃 MOVE ONLY — Drag arrow to reposition</div>
+        <button id="btn-ready-offball" class="ready-btn">READY! <kbd>Space</kbd></button>
+      </div>
+
+      <!-- Push Phase Passive Indicator -->
+      <div id="push-indicator" class="bar-group hidden">
+        <div class="role-pill pushing">⚡ Executing simultaneous plays…</div>
+      </div>
+
+      <!-- Goalkeeper Real-Time Bar (Always active in PLAN & PUSH!) -->
+      <div id="gk-controls" class="bar-group hidden">
+        <div class="role-pill gk-pill">🧤 GOALKEEPER — LIVE RAIL</div>
+        <span class="hint-chip">W/S or Drag • Space / R-Click Dive</span>
+        <div class="dive-meter">
+          <span class="dive-label">DIVE</span>
+          <div class="dive-track"><div id="dive-fill" class="dive-fill"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== MATCH END OVERLAY ========== -->
+  <div id="end-screen" class="overlay hidden">
+    <div class="modal-card glass-panel end-card">
+      <div class="trophy-icon">🏆</div>
+      <h2 id="end-title" class="end-title">BLUE WINS!</h2>
+      <div id="end-score" class="end-score">5 — 2</div>
+      <div class="modal-actions center-actions">
+        <button id="btn-end-rematch" class="cta-btn btn-emerald small-cta">Play Again</button>
+        <button id="btn-end-menu" class="sec-btn">Main Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="vendor/peerjs.min.js"></script>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
