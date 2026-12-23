@@ -39,8 +39,8 @@
       </div>
 
       <div class="controls-strip">
-        <span><b>Outfield:</b> Drag to curve • <b>1/2/3</b> Shoot/Pass/Dribble</span>
-        <span><b>GK (Live!):</b> W/S or Drag • <b>Space</b> Dive</span>
+        <span><b>Outfield (FPP):</b> L-Drag curve • <b>R-Drag / Q,E</b> look • <b>Wheel</b> bend • <b>V</b> cam</span>
+        <span><b>GK (FPP Live!):</b> A/D or ←/→ slide • <b>Space</b> dive • <b>R-Drag</b> look</span>
       </div>
     </div>
   </div>
@@ -228,6 +228,8 @@
 
     <!-- Top-Right Utilities -->
     <div class="hud-utils">
+      <div id="stadium-status" class="stadium-chip hidden">Loading 3D Stadium…</div>
+      <button id="btn-cam-toggle" class="icon-btn cam-btn" title="Toggle Camera (V)">📷 FPP</button>
       <button id="btn-mute" class="icon-btn" title="Toggle Sound">🔊</button>
       <button id="btn-exit-match" class="icon-btn" title="Exit to Menu">✕</button>
     </div>
@@ -251,7 +253,7 @@
         <button class="action-btn dribble" data-action="dribble">
           <kbd>3</kbd> ⚡ DRIBBLE
         </button>
-        <span class="hint-chip">Drag to curve • Q/E bend</span>
+        <span class="hint-chip">L-Drag curve • R-Drag/Q,E look • Wheel bend</span>
         <button id="btn-ready-carrier" class="ready-btn">READY! <kbd>Space</kbd></button>
       </div>
 
@@ -269,7 +271,7 @@
       <!-- Goalkeeper Real-Time Bar (Always active in PLAN & PUSH!) -->
       <div id="gk-controls" class="bar-group hidden">
         <div class="role-pill gk-pill">🧤 GOALKEEPER — LIVE RAIL</div>
-        <span class="hint-chip">W/S or Drag • Space / R-Click Dive</span>
+        <span class="hint-chip">A/D or ←/→ slide • Space dive • R-Drag look</span>
         <div class="dive-meter">
           <span class="dive-label">DIVE</span>
           <div class="dive-track"><div id="dive-fill" class="dive-fill"></div></div>
