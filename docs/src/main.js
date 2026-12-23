@@ -24,7 +24,6 @@ const state = {
   localPlayerId: null,
   lobby: null,
   myClientId: null,
-  lastPhase: null,
   lastCountdownInt: null,
   lastShownEnd: false,
 };
@@ -39,12 +38,6 @@ renderer.onStadiumStatus = (status) => {
     el.classList.add('hidden');
   }
 };
-
-function syncCameraButton() {
-  const btn = $('btn-cam-toggle');
-  if (!btn) return;
-  btn.textContent = renderer.cameraMode === 'fpp' ? '📷 FPP [V]' : '🛰️ TOP [V]';
-}
 
 // Keep a live diorama simulation running softly behind the main menu
 let menuPreviewSim = new MatchSimulation({ teamSize: state.selectedSize, humanTeam: 'blue', humanRole: 'outfield' });
@@ -153,11 +146,6 @@ const input = new InputController(canvas, renderer, {
       btn.classList.toggle('active', btn.dataset.action === action);
     });
   },
-  onToggleCamera() {
-    audio.playButton();
-    renderer.toggleCameraMode();
-    syncCameraButton();
-  },
 });
 
 // ==================== PEERJS WEBRTC MULTIPLAYER ====================
@@ -192,12 +180,8 @@ const net = new PeerMultiplayer({
       state.mode = 'online';
       state.localPlayerId = msg.playerId;
       state.netSnapshot = null;
-      state.lastPhase = null;
       state.lastCountdownInt = null;
       state.lastShownEnd = false;
-      renderer.fppInitialized = false;
-      renderer.setCameraMode('fpp');
-      syncCameraButton();
       input.resetTurn();
       showScreen('match');
       audio.playWhistle();
@@ -322,16 +306,6 @@ function processEvents(events, pitch) {
 
 function updateHud(snap) {
   if (!snap || state.screen !== 'match') return;
-
-  // Auto-orient FPP camera toward the ball (or opponent goal if carrying) at the start of every PLAN! turn
-  if (snap.phase !== state.lastPhase) {
-    state.lastPhase = snap.phase;
-    if (snap.phase === 'plan') {
-      const meNow = snap.players.find((p) => p.id === state.localPlayerId) || null;
-      renderer.resetFppForTurn(meNow, snap.ball, snap.pitch);
-    }
-  }
-
   $('score-blue').textContent = snap.score.blue;
   $('score-red').textContent = snap.score.red;
   $('hud-mode-badge').textContent = `${snap.teamSize}v${snap.teamSize}`;
@@ -541,12 +515,6 @@ document.querySelectorAll('.action-btn').forEach((btn) => {
 $('btn-ready-carrier').addEventListener('click', () => input.callbacks.onReadyToggle());
 $('btn-ready-offball').addEventListener('click', () => input.callbacks.onReadyToggle());
 
-$('btn-cam-toggle').addEventListener('click', () => {
-  audio.playButton();
-  renderer.toggleCameraMode();
-  syncCameraButton();
-});
-
 $('btn-mute').addEventListener('click', () => {
   const muted = audio.toggleMute();
   $('btn-mute').textContent = muted ? '🔇' : '🔊';
@@ -589,14 +557,8 @@ function startTrainingMatch() {
     humanRole: state.trainRole,
   });
   state.localPlayerId = state.sim.humanId;
-  state.lastPhase = null;
   state.lastCountdownInt = null;
   state.lastShownEnd = false;
-  renderer.fppInitialized = false;
-  renderer.setCameraMode('fpp');
-  syncCameraButton();
-  const me = state.sim.getPlayer(state.localPlayerId);
-  renderer.resetFppForTurn(me, state.sim.ball, state.sim.pitch);
   input.resetTurn();
   showScreen('match');
 }
@@ -609,7 +571,7 @@ function loop(now) {
   lastTime = now;
 
   if (state.screen === 'match') {
-    input.pollContinuous(dt);
+    input.pollContinuous();
     if (state.mode === 'training' && state.sim) {
       state.sim.step(dt);
       const events = state.sim.consumeEvents();

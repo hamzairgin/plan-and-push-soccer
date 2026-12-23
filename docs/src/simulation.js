@@ -645,30 +645,35 @@ export class MatchSimulation {
       gk.x = railX;
       gk.facing = gk.team === 'blue' ? 0 : Math.PI;
 
-      // Bot GK cuts the angle strictly on the Ball <-> Goal Center line
-      // with the exact same slower speed, smooth inertia, and 200ms human-like reaction delay!
+      // Bot GK tracks incoming shots across the full rail (with slower speed, inertia & 200ms delay).
+      // When idle (no shot heading toward goal), shades toward the ball without lining up 1:1 on the wing.
       if (gk.isBot) {
         const dBall = this._getDelayedBall(PHYSICS.GK_AI_REACTION_DELAY);
-        const goalX = sign * this.pitch.halfL; // Blue: -halfL, Red: +halfL
-        const denom = dBall.x - goalX;
+        const headingToward =
+          (gk.team === 'blue' && dBall.vx < -1.2) ||
+          (gk.team === 'red' && dBall.vx > 1.2);
+
         let targetZ = 0;
-
-        if (Math.abs(denom) > 0.2 && Math.sign(denom) === -sign) {
-          // Straight line intersection between (goalX, 0) and (dBall.x, dBall.z) on x = railX
-          const t = clamp((railX - goalX) / denom, 0, 1);
-          targetZ = clamp(dBall.z * t, -maxZ, maxZ);
-        } else {
-          // Ball is behind/on the rail edge: protect near side safely
-          targetZ = clamp(dBall.z, -maxZ, maxZ);
-        }
-
-        // Occasional smart dive on fast shots heading straight toward the goal
-        const headingToward = (gk.team === 'blue' && dBall.vx < -15.5) || (gk.team === 'red' && dBall.vx > 15.5);
+        let trackingShot = false;
         if (headingToward) {
           const timeToGoal = Math.abs((railX - dBall.x) / (dBall.vx || -1));
-          if (timeToGoal < 0.45 && Math.abs(targetZ - gk.z) > 1.15 && gk.gkDiveCooldown <= 0) {
-            this._triggerGkDive(gk, Math.sign(targetZ - gk.z));
+          if (timeToGoal < 1.25) {
+            trackingShot = true;
+            let predictedZ = dBall.z + dBall.vz * timeToGoal * 0.85;
+            predictedZ += Math.sin(this.simTime * 2.9 + (gk.team === 'blue' ? 0 : 1.7)) * 0.22;
+            targetZ = clamp(predictedZ, -maxZ, maxZ);
+            if (
+              Math.abs(dBall.vx) > 15.0 &&
+              Math.abs(targetZ - gk.z) > 1.35 &&
+              timeToGoal < 0.5 &&
+              gk.gkDiveCooldown <= 0
+            ) {
+              this._triggerGkDive(gk, Math.sign(targetZ - gk.z));
+            }
           }
+        }
+        if (!trackingShot) {
+          targetZ = clamp(dBall.z * 0.6, -maxZ * 0.75, maxZ * 0.75);
         }
 
         gk.gkTargetZ = targetZ;
