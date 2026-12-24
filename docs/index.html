@@ -39,8 +39,11 @@
       </div>
 
       <div class="controls-strip">
-        <span><b>Outfield:</b> L-Drag curve • <b>1/2/3</b> Shoot/Pass/Dribble • <b>Q/E or Wheel</b> bend</span>
+        <span><b>Outfield:</b> Drag straight aim • <b>Strike Point</b> sets curl &amp; loft • <b>1/2/3</b> Shoot/Pass/Dribble</span>
         <span><b>GK (Live!):</b> W/S, A/D, ←/→ or Drag slide • <b>Space / R-Click</b> dive</span>
+      </div>
+      <div class="menu-gfx-row">
+        <button id="btn-menu-gfx" class="gfx-pill-btn">⚡ Graphics: HIGH</button>
       </div>
     </div>
   </div>
@@ -228,7 +231,9 @@
 
     <!-- Top-Right Utilities -->
     <div class="hud-utils">
+      <div id="perf-badge" class="perf-chip">60 FPS</div>
       <div id="stadium-status" class="stadium-chip hidden">Loading 3D Stadium…</div>
+      <button id="btn-hud-gfx" class="icon-btn gfx-btn" title="Toggle Graphics Quality">HIGH</button>
       <button id="btn-mute" class="icon-btn" title="Toggle Sound">🔊</button>
       <button id="btn-exit-match" class="icon-btn" title="Exit to Menu">✕</button>
     </div>
@@ -237,6 +242,21 @@
     <div id="goal-splash" class="goal-splash hidden">
       <div id="goal-splash-text" class="goal-splash-text">GOAL!</div>
       <div id="goal-splash-sub" class="goal-splash-sub">BLUE SCORES!</div>
+    </div>
+
+    <!-- Interactive Ball Strike Point Selector (visible when Ball Carrier picks Shoot or Pass) -->
+    <div id="strike-widget" class="strike-widget hidden">
+      <div class="strike-header">
+        <span class="strike-title">STRIKE POINT</span>
+        <button id="btn-strike-center" class="strike-reset-btn" title="Reset to center (or double-click ball)">Center</button>
+      </div>
+      <div id="strike-pad" class="strike-pad" title="Drag contact point • Double-click to center">
+        <canvas id="strike-ball-canvas" width="128" height="128"></canvas>
+        <div id="strike-reticle" class="strike-reticle">
+          <div class="strike-dot"></div>
+        </div>
+      </div>
+      <div id="strike-label" class="strike-label">Center • Straight</div>
     </div>
 
     <!-- Bottom-Center Controls Bar -->
@@ -252,7 +272,7 @@
         <button class="action-btn dribble" data-action="dribble">
           <kbd>3</kbd> ⚡ DRIBBLE
         </button>
-        <span class="hint-chip">Drag to curve • Q/E or Wheel bend</span>
+        <span class="hint-chip">Drag aim • Use ball pad for curl/loft</span>
         <button id="btn-ready-carrier" class="ready-btn">READY! <kbd>Space</kbd></button>
       </div>
 

@@ -700,6 +700,144 @@ html, body {
   white-space: nowrap;
 }
 
+.perf-chip {
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  height: 44px;
+  border-radius: 14px;
+  background: rgba(15, 28, 46, 0.78);
+  border: 2px solid rgba(255, 255, 255, 0.65);
+  color: #7bf1a8;
+  font-size: 12px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.18);
+}
+
+.gfx-btn {
+  width: auto;
+  padding: 0 11px;
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--ink);
+  letter-spacing: 0.4px;
+}
+.gfx-btn.is-low {
+  background: #ffe8cc;
+  color: #a64b00;
+}
+
+.menu-gfx-row {
+  margin-top: 10px;
+  display: flex;
+  justify-content: center;
+}
+.gfx-pill-btn {
+  border: 2px solid #d4e0ec;
+  background: #f4f8fc;
+  color: var(--ink);
+  font-weight: 900;
+  font-size: 12px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.gfx-pill-btn.is-low {
+  background: #ffe8cc;
+  border-color: #ffa94d;
+  color: #a64b00;
+}
+
+/* Interactive Ball Strike Point Selector (matching reference screenshot!) */
+.strike-widget {
+  position: absolute;
+  bottom: 92px;
+  right: 22px;
+  pointer-events: auto;
+  background: rgba(18, 30, 48, 0.84);
+  backdrop-filter: blur(8px);
+  border: 3px solid rgba(255, 255, 255, 0.88);
+  border-radius: 22px;
+  padding: 10px 12px 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 10px 26px rgba(10, 22, 40, 0.36);
+}
+.strike-header {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.strike-title {
+  font-size: 10px;
+  font-weight: 950;
+  letter-spacing: 0.9px;
+  color: #dce8f7;
+}
+.strike-reset-btn {
+  border: none;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.strike-reset-btn:hover { background: rgba(255, 255, 255, 0.28); }
+
+.strike-pad {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  cursor: crosshair;
+  touch-action: none;
+  overflow: hidden;
+  box-shadow: inset 0 -6px 12px rgba(0, 0, 0, 0.32), 0 4px 10px rgba(0, 0, 0, 0.35);
+}
+#strike-ball-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+.strike-reticle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 3px solid rgba(104, 240, 68, 0.95);
+  background: rgba(60, 210, 40, 0.32);
+  box-shadow: 0 0 10px rgba(104, 255, 70, 0.72);
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.strike-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #8cff2e;
+  box-shadow: 0 0 6px #8cff2e;
+}
+.strike-label {
+  font-size: 11px;
+  font-weight: 900;
+  color: #a9f99e;
+  white-space: nowrap;
+}
+
 /* Goal Splash */
 .goal-splash {
   position: absolute;
