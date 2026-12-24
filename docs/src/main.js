@@ -1,6 +1,6 @@
 // Main application controller wiring menus, Training Mode, Dual-Channel PeerJS 60 FPS Multiplayer,
 // interactive Ball Strike Point widget, Graphics toggle (High/Low), and FPS & Ping telemetry.
-import { ARENAS, DEFAULT_ARENA, PHYSICS, PITCH_CONFIGS, sanitizeArenaId } from './constants.js';
+import { ARENAS, DEFAULT_ARENA, PHYSICS, PITCH_CONFIGS, canUseFirstTimeShot, sanitizeArenaId } from './constants.js';
 import { MatchSimulation } from './simulation.js';
 import { GameRenderer } from './renderer.js';
 import { InputController } from './input.js';
@@ -366,6 +366,7 @@ const input = new InputController(canvas, renderer, {
       pitch: snap.pitch,
       localPlayer,
       isCarrier: Boolean(localPlayer && snap.ball.ownerId === localPlayer.id),
+      canFirstTimeShot: canUseFirstTimeShot(localPlayer, snap),
     };
   },
   onPlanChange(plan) {
@@ -397,9 +398,13 @@ const input = new InputController(canvas, renderer, {
     }
   },
   onActionChange(action) {
-    document.querySelectorAll('.action-btn').forEach((btn) => {
+    document.querySelectorAll('.action-btn[data-action]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.action === action);
     });
+  },
+  onOffballActionChange(action) {
+    $('btn-offball-fts')?.classList.toggle('active', action === 'first_time_shot');
+    $('btn-offball-move')?.classList.toggle('active', action === 'move');
   },
 });
 
@@ -603,6 +608,10 @@ function processEvents(events, pitch) {
       audio.playKick(ev.power || 0.7);
       renderer.spawnBurst(ev.x, ev.z, 0xffd43b, 10, 4.5);
       renderer.addShake(0.28 + (ev.power || 0.5) * 0.25);
+    } else if (ev.type === 'first_time_shot') {
+      audio.playKick(1.0);
+      renderer.spawnBurst(ev.x, ev.z, 0xffc107, 16, 6.2);
+      renderer.addShake(0.42);
     } else if (ev.type === 'pass') {
       audio.playPass();
       renderer.spawnBurst(ev.x, ev.z, 0x64e6ff, 6, 3.5);
@@ -683,11 +692,19 @@ function updateHud(snap) {
   }
   const isGk = me && me.role === 'gk';
   const isCarrier = me && snap.ball.ownerId === me.id;
+  const canFts = !isGk && !isCarrier && canUseFirstTimeShot(me, snap);
+  if (!canFts && input.offballAction === 'first_time_shot') {
+    input.offballAction = 'move';
+    input.callbacks.onOffballActionChange?.('move');
+  }
+  const ftsBtn = $('btn-offball-fts');
+  if (ftsBtn) ftsBtn.classList.toggle('hidden', !canFts);
+
   const showStrikeWidget = Boolean(
     snap.phase === 'plan' &&
       !isGk &&
-      isCarrier &&
-      (input.selectedAction === 'shoot' || input.selectedAction === 'pass')
+      ((isCarrier && (input.selectedAction === 'shoot' || input.selectedAction === 'pass')) ||
+        (canFts && input.offballAction === 'first_time_shot'))
   );
 
   $('strike-widget').classList.toggle('hidden', !showStrikeWidget);
@@ -881,11 +898,20 @@ $('btn-lobby-start').addEventListener('click', () => {
   net.startMatch();
 });
 
-document.querySelectorAll('.action-btn').forEach((btn) => {
+document.querySelectorAll('.action-btn[data-action]').forEach((btn) => {
   btn.addEventListener('click', () => {
     audio.playButton();
     input.setAction(btn.dataset.action);
   });
+});
+
+$('btn-offball-fts')?.addEventListener('click', () => {
+  audio.playButton();
+  input.setOffballAction('first_time_shot');
+});
+$('btn-offball-move')?.addEventListener('click', () => {
+  audio.playButton();
+  input.setOffballAction('move');
 });
 
 $('btn-ready-carrier').addEventListener('click', () => input.callbacks.onReadyToggle());

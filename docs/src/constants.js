@@ -132,11 +132,13 @@ export const PHYSICS = {
 // Keeps shots & passes tactical and authentic — never boomerang curves.
 export const STRIKE_CURVE_LIMITS = {
   shoot: 0.13,
+  first_time_shot: 0.13,
   pass: 0.1,
 };
 
 export const CURVE_LIMITS = {
   shoot: 0.13,
+  first_time_shot: 0.13,
   pass: 0.1,
   dribble: 0.0,
   move: 0.0,
@@ -144,6 +146,7 @@ export const CURVE_LIMITS = {
 
 export const ACTION_COLORS = {
   shoot: 0xff5a36,
+  first_time_shot: 0xffc107,
   pass: 0x1fd6ff,
   dribble: 0xffd43b,
   move_blue: 0x3b9dff,
@@ -181,6 +184,7 @@ export const BOT_NAMES = {
 export function getMaxRangeForAction(action) {
   switch (action) {
     case 'shoot':
+    case 'first_time_shot':
       return PHYSICS.MAX_SHOT_RANGE;
     case 'pass':
       return PHYSICS.MAX_PASS_RANGE;
@@ -190,6 +194,42 @@ export function getMaxRangeForAction(action) {
     default:
       return PHYSICS.MAX_MOVE_DIST;
   }
+}
+
+export function isInOpponentPenaltyBox(player, pitch) {
+  if (!player || !pitch || player.role !== 'outfield') return false;
+  const inZ = Math.abs(player.z) <= pitch.penaltyW + 0.35;
+  if (!inZ) return false;
+  if (player.team === 'blue') {
+    return player.x >= pitch.halfL - pitch.penaltyL - 0.35;
+  }
+  return player.x <= -pitch.halfL + pitch.penaltyL + 0.35;
+}
+
+export function canUseFirstTimeShot(player, snapshot) {
+  if (!player || !snapshot || player.role !== 'outfield') return false;
+  if (snapshot.ball.ownerId === player.id) return false;
+  if (!isInOpponentPenaltyBox(player, snapshot.pitch)) return false;
+
+  const owner = snapshot.ball.ownerId
+    ? snapshot.players.find((p) => p.id === snapshot.ball.ownerId)
+    : null;
+  if (owner) return owner.team === player.team;
+
+  // Loose ball: allow if a teammate is closest to contesting it (ball chaser)
+  const bx = snapshot.ball.x;
+  const bz = snapshot.ball.z;
+  let closestTeam = null;
+  let bestDist = Infinity;
+  for (const p of snapshot.players) {
+    if (p.role !== 'outfield') continue;
+    const d = Math.hypot(p.x - bx, p.z - bz);
+    if (d < bestDist) {
+      bestDist = d;
+      closestTeam = p.team;
+    }
+  }
+  return closestTeam === player.team || snapshot.ball.lastTouchTeam === player.team;
 }
 
 export function getPitchConfig(teamSize) {

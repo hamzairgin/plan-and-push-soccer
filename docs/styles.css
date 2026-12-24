@@ -988,6 +988,9 @@ html, body {
 .action-btn.shoot.active { background: #ff5a36; color: #fff; border-color: #fff; box-shadow: 0 3px 0 #c93818; }
 .action-btn.pass.active { background: #14b8e8; color: #fff; border-color: #fff; box-shadow: 0 3px 0 #0982a8; }
 .action-btn.dribble.active { background: #f5b700; color: var(--ink); border-color: #fff; box-shadow: 0 3px 0 #c48d00; }
+.action-btn.fts { background: #fff9db; border-color: #ffd43b; color: #7a4c00; }
+.action-btn.fts.active { background: linear-gradient(135deg, #ffd43b, #ff9f1c); color: #1b2a41; border-color: #fff; box-shadow: 0 3px 0 #c96f00; }
+.action-btn.move.active { background: var(--blue); color: #fff; border-color: #fff; box-shadow: 0 3px 0 var(--blue-dark); }
 
 .ready-btn {
   width: 100%;

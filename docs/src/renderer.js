@@ -276,6 +276,21 @@ function createPitchTexture(pitch) {
   return tex;
 }
 
+function createDashTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 16;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 64, 16);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, 40, 16);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(6, 1);
+  return tex;
+}
+
 function createNetTexture() {
   const size = 128;
   const c = document.createElement('canvas');
@@ -407,6 +422,7 @@ export class GameRenderer {
     this.netTex = createNetTexture();
     this.ballTex = createSoccerBallTexture();
     this.wireTex = createWireFenceTexture();
+    this.ftsDashTex = createDashTexture();
 
     this.pitchGroup = new THREE.Group();
     this.scene.add(this.pitchGroup);
@@ -609,6 +625,27 @@ export class GameRenderer {
     this.rangeCircle.visible = false;
     this.scene.add(this.rangeCircle);
 
+    // Reusable pulsing golden rings for players armed with "Gelişine Şut" during PUSH!
+    this.ftsHalos = [];
+    const ftsRingGeo = new THREE.RingGeometry(0.92, 1.18, 32);
+    for (let i = 0; i < 4; i++) {
+      const hm = new THREE.Mesh(
+        ftsRingGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xffd43b,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.9,
+          depthWrite: false,
+        })
+      );
+      hm.rotation.x = -Math.PI / 2;
+      hm.position.y = 0.05;
+      hm.visible = false;
+      this.scene.add(hm);
+      this.ftsHalos.push(hm);
+    }
+
     // Destination glow ring for pass/shot/move target preview
     this.destMarker = new THREE.Mesh(
       new THREE.RingGeometry(0.45, 0.78, 28),
@@ -731,6 +768,7 @@ export class GameRenderer {
     const rng = createSeededRng(1042);
 
     // 1. Dark-gray textured asphalt ground (zero center line, zero painted touchlines)
+    const runoff = pitch.halfL * 0.56;
     const streetSurface = new THREE.Mesh(
       new THREE.PlaneGeometry(L, W),
       new THREE.MeshStandardMaterial({ map: createAsphaltTexture(pitch), roughness: 0.9, metalness: 0.04 })
@@ -739,10 +777,11 @@ export class GameRenderer {
     streetSurface.receiveShadow = true;
     this.pitchGroup.add(streetSurface);
 
-    // Wide open asphalt apron extending cleanly behind both stone goals (no cars behind goals!)
+    // Wide open asphalt run-off extending cleanly behind both stone goals (~28% pitch length per end!)
+    const totalStreetL = L + runoff * 2 + 12;
     const outerAsphalt = new THREE.Mesh(
-      new THREE.BoxGeometry(L + 30, 1.4, W + 24),
-      new THREE.MeshStandardMaterial({ color: 0x353a42, roughness: 0.95 })
+      new THREE.BoxGeometry(totalStreetL, 1.4, W + 24),
+      new THREE.MeshStandardMaterial({ color: 0x383d45, roughness: 0.94 })
     );
     outerAsphalt.position.y = -0.71;
     outerAsphalt.receiveShadow = true;
@@ -752,41 +791,37 @@ export class GameRenderer {
     const curbMat = new THREE.MeshStandardMaterial({ color: 0x9aa2ab, roughness: 0.85 });
     const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xc2c8ce, roughness: 0.88 });
     for (const sz of [-1, 1]) {
-      const curb = new THREE.Mesh(new THREE.BoxGeometry(L + 22, 0.22, 0.45), curbMat);
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(totalStreetL - 2, 0.22, 0.45), curbMat);
       curb.position.set(0, 0.11, sz * (pitch.halfW + 2.35));
       curb.receiveShadow = true;
       this.pitchGroup.add(curb);
 
-      const walk = new THREE.Mesh(new THREE.BoxGeometry(L + 26, 0.18, 4.2), sidewalkMat);
+      const walk = new THREE.Mesh(new THREE.BoxGeometry(totalStreetL + 2, 0.18, 4.2), sidewalkMat);
       walk.position.set(0, 0.09, sz * (pitch.halfW + 4.6));
       walk.receiveShadow = true;
       this.pitchGroup.add(walk);
     }
 
-    // Subtle low painted urban bumper curbs at ends outside goal mouths so rebound walls remain clear
-    const endSegLen = pitch.halfW - pitch.goalHalfW;
-    const endCurbMat = new THREE.MeshStandardMaterial({ color: 0x7b828c, roughness: 0.78 });
+    // Subtle outer street curbs & corner bollards marking the end of the behind-the-goal run-off corridor
+    const bollardMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4 });
     for (const sx of [-1, 1]) {
-      const tColor = sx < 0 ? TEAM_COLORS.blue.primary : TEAM_COLORS.red.primary;
-      const accentMat = new THREE.MeshStandardMaterial({ color: tColor, roughness: 0.45 });
-      for (const sz of [-1, 1]) {
-        const endBlock = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.42, endSegLen), endCurbMat);
-        endBlock.position.set(sx * (pitch.halfL + 0.22), 0.21, sz * (pitch.goalHalfW + endSegLen * 0.5));
-        endBlock.castShadow = true;
-        endBlock.receiveShadow = true;
-        this.pitchGroup.add(endBlock);
-
-        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.09, endSegLen), accentMat);
-        stripe.position.set(sx * (pitch.halfL + 0.22), 0.44, sz * (pitch.goalHalfW + endSegLen * 0.5));
-        this.pitchGroup.add(stripe);
+      const outerX = sx * (pitch.halfL + runoff + 0.35);
+      const endCurb = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.34, W + 4.2), curbMat);
+      endCurb.position.set(outerX, 0.17, 0);
+      endCurb.receiveShadow = true;
+      this.pitchGroup.add(endCurb);
+      for (let bi = -2; bi <= 2; bi++) {
+        const bol = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.72, 8), bollardMat);
+        bol.position.set(outerX, 0.52, bi * (pitch.halfW * 0.42));
+        this.pitchGroup.add(bol);
       }
 
-      // Corner bevel curb stones
+      // Subtle corner bevel curb stones
       for (const sz of [-1, 1]) {
-        const bev = new THREE.Mesh(new THREE.BoxGeometry(PHYSICS.CORNER_BEVEL * 1.4, 0.38, 0.4), endCurbMat);
+        const bev = new THREE.Mesh(new THREE.BoxGeometry(PHYSICS.CORNER_BEVEL * 1.4, 0.32, 0.36), curbMat);
         bev.position.set(
           sx * (pitch.halfL - PHYSICS.CORNER_BEVEL * 0.46),
-          0.19,
+          0.16,
           sz * (pitch.halfW - PHYSICS.CORNER_BEVEL * 0.46)
         );
         bev.rotation.y = sx * sz * (Math.PI / 4);
@@ -816,6 +851,27 @@ export class GameRenderer {
         car.position.set(cx, 0, sz * (pitch.halfW + 0.96));
         car.rotation.y = sz < 0 ? 0 : Math.PI;
         this.pitchGroup.add(car);
+      }
+    }
+
+    // 3. Parked cars flanking BOTH left and right sides of each stone goal line (central corridor stays OPEN!)
+    const flankGap = pitch.halfW - pitch.goalHalfW;
+    const flankCount = flankGap >= 7.0 ? 2 : 1;
+    const flankUsable = Math.max(2.6, flankGap - 0.85);
+    const flankSpacing = flankUsable / flankCount;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const isNearCamera = sz > 0;
+        for (let fi = 0; fi < flankCount; fi++) {
+          const cz = sz * (pitch.goalHalfW + 0.55 + flankSpacing * (fi + 0.5));
+          const carLen = Math.min(3.55, flankSpacing * 0.88);
+          const color = carColors[(fi * 3 + (sx > 0 ? 2 : 5) + (sz > 0 ? 1 : 0)) % carColors.length];
+          const flankCar = this._createLowPolyCar(color, carLen, isNearCamera);
+          // Oriented along Z flanking the goalposts, inner face aligned right on ±pitch.halfL rebound plane
+          flankCar.position.set(sx * (pitch.halfL + 0.94), 0, cz);
+          flankCar.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
+          this.pitchGroup.add(flankCar);
+        }
       }
     }
 
@@ -1520,7 +1576,8 @@ export class GameRenderer {
     const availHFrac = this.isMatchMode ? Math.max(0.58, (h - this.bottomGutterPx - 14) / h) : 1.0;
 
     // Compute exact distance so both full goals (width) and pitch + sidelines (depth) fit inside the unobstructed play area
-    const halfSpanX = pitch.halfL + (pitch.goalDepth || 2.8) + 2.6;
+    const extraRunoff = this.currentArena === 'sokak' ? pitch.halfL * 0.16 : 0;
+    const halfSpanX = pitch.halfL + (pitch.goalDepth || 2.8) + 2.6 + extraRunoff;
     const halfSpanZ = pitch.halfW + 4.4;
     const distX = (halfSpanX / availWFrac) / Math.tan(hFov * 0.5);
     const distZ = ((halfSpanZ * 1.18) / availHFrac) / Math.tan(vFov * 0.5);
@@ -1722,8 +1779,17 @@ export class GameRenderer {
 
       // Flat ribbon strip (2 vertices per sample) updated in-place — zero allocation on drag!
       const positions = new Float32Array(segCount * 2 * 3);
+      const uvs = new Float32Array(segCount * 2 * 2);
+      for (let k = 0; k < segCount; k++) {
+        const u = k / this.arrowSegments;
+        uvs[k * 4] = u;
+        uvs[k * 4 + 1] = 0;
+        uvs[k * 4 + 2] = u;
+        uvs[k * 4 + 3] = 1;
+      }
       const ribbonGeo = new THREE.BufferGeometry();
       ribbonGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      ribbonGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
       ribbonGeo.setIndex(indices);
       const ribbonMesh = new THREE.Mesh(ribbonGeo, mat);
       ribbonMesh.frustumCulled = false;
@@ -1761,27 +1827,32 @@ export class GameRenderer {
   }
 
   _updateArrowRig(rig, plan, isLocalHuman) {
+    const isFts = plan.action === 'first_time_shot';
     const color =
       plan.action === 'shoot'
         ? ACTION_COLORS.shoot
-        : plan.action === 'pass'
-          ? ACTION_COLORS.pass
-          : plan.action === 'dribble'
-            ? ACTION_COLORS.dribble
-            : isLocalHuman
-              ? 0x00f0ff
-              : 0xffffff;
+        : isFts
+          ? ACTION_COLORS.first_time_shot
+          : plan.action === 'pass'
+            ? ACTION_COLORS.pass
+            : plan.action === 'dribble'
+              ? ACTION_COLORS.dribble
+              : isLocalHuman
+                ? 0x00f0ff
+                : 0xffffff;
 
     const key = `${plan.action}|${plan.p0.x.toFixed(2)},${plan.p0.z.toFixed(2)}|${plan.p2.x.toFixed(2)},${plan.p2.z.toFixed(2)}|${(plan.hitX || 0).toFixed(2)},${(plan.hitY || 0).toFixed(2)}|${isLocalHuman ? 1 : 0}`;
     if (rig.key !== key) {
       rig.key = key;
       rig.mat.color.setHex(color);
-      rig.mat.opacity = isLocalHuman ? 0.94 : 0.65;
+      rig.mat.opacity = isLocalHuman ? 0.96 : isFts ? 0.85 : 0.65;
+      rig.mat.map = isFts ? this.ftsDashTex : null;
+      rig.mat.needsUpdate = true;
 
       const sampled = sample3DTrajectory(plan, this.arrowSegments, rig.ptBuf);
       const pts = sampled.points;
       rig.totalLen = sampled.totalLength;
-      const halfW = isLocalHuman ? (plan.action === 'shoot' ? 0.2 : 0.16) : 0.11;
+      const halfW = isLocalHuman ? (plan.action === 'shoot' || isFts ? 0.21 : 0.16) : isFts ? 0.16 : 0.11;
       const posArr = rig.positions;
 
       for (let i = 0; i <= this.arrowSegments; i++) {
@@ -2030,6 +2101,23 @@ export class GameRenderer {
       this.carrierHalo.visible = false;
     }
 
+    // Update pulsing golden rings on players holding armed "Gelişine Şut" during PUSH!
+    let ftsIdx = 0;
+    if (mode === 'match' && snapshot.phase === 'push' && this.ftsHalos) {
+      for (const p of snapshot.players) {
+        if (!p.hasFirstTimeShot || ftsIdx >= this.ftsHalos.length) continue;
+        const hm = this.ftsHalos[ftsIdx++];
+        hm.visible = true;
+        hm.position.set(p.x, 0.05, p.z);
+        hm.scale.setScalar(1 + Math.sin(this.time * 10.0) * 0.12);
+      }
+    }
+    if (this.ftsHalos) {
+      for (let i = ftsIdx; i < this.ftsHalos.length; i++) {
+        this.ftsHalos[i].visible = false;
+      }
+    }
+
     // Update pooled trajectory arrows during PLAN (zero GC allocation!)
     let poolIdx = 0;
     this.destMarker.visible = false;
@@ -2054,11 +2142,13 @@ export class GameRenderer {
         const dColor =
           shownPlan.action === 'shoot'
             ? ACTION_COLORS.shoot
-            : shownPlan.action === 'pass'
-              ? ACTION_COLORS.pass
-              : shownPlan.action === 'dribble'
-                ? ACTION_COLORS.dribble
-                : 0x00f0ff;
+            : shownPlan.action === 'first_time_shot'
+              ? ACTION_COLORS.first_time_shot
+              : shownPlan.action === 'pass'
+                ? ACTION_COLORS.pass
+                : shownPlan.action === 'dribble'
+                  ? ACTION_COLORS.dribble
+                  : 0x00f0ff;
         this.destMarker.visible = true;
         this.destMarker.position.set(shownPlan.p2.x, 0.09, shownPlan.p2.z);
         this.destMarker.scale.setScalar(1 + Math.sin(this.time * 8.0) * 0.16);

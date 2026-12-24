@@ -40,7 +40,7 @@ export function clampStrikePoint(hitX = 0, hitY = 0) {
  * Shared deterministic launch parameters used by BOTH simulation physics and 3D trajectory preview.
  */
 export function computeBallLaunchParams(action, length, hitX = 0, hitY = 0) {
-  const isShoot = action === 'shoot';
+  const isShoot = action === 'shoot' || action === 'first_time_shot';
   const sp = clampStrikePoint(hitX, hitY);
   const powerFrac = clamp(
     length / (isShoot ? PHYSICS.MAX_SHOT_RANGE * 0.85 : PHYSICS.MAX_PASS_RANGE * 0.85),
@@ -144,11 +144,12 @@ export function buildArcLengthTable(p0, p1, p2, samples = 32) {
 }
 
 export function clampPointToPitch(pt, pitch, action) {
-  const margin = action === 'shoot' || action === 'pass' ? PHYSICS.BALL_RADIUS * 0.6 : PHYSICS.PLAYER_RADIUS + 0.15;
+  const isShot = action === 'shoot' || action === 'first_time_shot';
+  const margin = isShot || action === 'pass' ? PHYSICS.BALL_RADIUS * 0.6 : PHYSICS.PLAYER_RADIUS + 0.15;
   const maxW = pitch.halfW - margin;
   const z = clamp(pt.z, -maxW, maxW);
   let maxL = pitch.halfL - margin;
-  if (action === 'shoot' && Math.abs(z) < pitch.goalHalfW - PHYSICS.BALL_RADIUS * 0.5) {
+  if (isShot && Math.abs(z) < pitch.goalHalfW - PHYSICS.BALL_RADIUS * 0.5) {
     maxL = pitch.halfL + pitch.goalDepth * 0.8;
   }
   const x = clamp(pt.x, -maxL, maxL);
@@ -185,7 +186,7 @@ export function buildPlanFromAim(p0Input, p2Input, action, pitch, hitX = 0, hitY
   chordLen = Math.hypot(dx, dz);
   if (chordLen < PHYSICS.MIN_PLAN_DIST) return null;
 
-  const isBallStrike = safeAction === 'shoot' || safeAction === 'pass';
+  const isBallStrike = safeAction === 'shoot' || safeAction === 'first_time_shot' || safeAction === 'pass';
   const sp = isBallStrike ? clampStrikePoint(hitX, hitY) : { hitX: 0, hitY: 0 };
 
   // Physically accurate Magnus curl via right-hand normal viewed from +Y above:
@@ -243,7 +244,7 @@ export function clampCurvePlan(plan, pitch) {
  */
 export function sample3DTrajectory(plan, count = 24, outBuffer = null) {
   const table = buildArcLengthTable(plan.p0, plan.p1, plan.p2, Math.max(20, count));
-  const isBallStrike = plan.action === 'shoot' || plan.action === 'pass';
+  const isBallStrike = plan.action === 'shoot' || plan.action === 'first_time_shot' || plan.action === 'pass';
   const out = outBuffer || new Array(count + 1);
 
   if (!isBallStrike) {
@@ -270,7 +271,7 @@ export function sample3DTrajectory(plan, count = 24, outBuffer = null) {
   let dist = 0;
   let spd = params.speed;
   let backspin = params.backspin;
-  const minSpd = plan.action === 'shoot' ? 9.5 : 5.5;
+  const minSpd = plan.action === 'shoot' || plan.action === 'first_time_shot' ? 9.5 : 5.5;
 
   for (let i = 0; i <= count; i++) {
     const s = table.sampleAtDistance(dist);

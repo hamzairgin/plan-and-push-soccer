@@ -4,7 +4,9 @@ import {
   PHYSICS,
   RULES,
   TIMINGS,
+  canUseFirstTimeShot,
   getPitchConfig,
+  isInOpponentPenaltyBox,
   sanitizeArenaId,
 } from './constants.js';
 import {
@@ -188,6 +190,9 @@ export class MatchSimulation {
           gkDiveCooldown: 0,
           gkDiveDir: 0,
           plan: null,
+          firstTimeShot: null,
+          ftsOriginX: 0,
+          ftsOriginZ: 0,
           curveTable: null,
           curveDist: 0,
           curveSpeed: 0,
@@ -209,6 +214,7 @@ export class MatchSimulation {
       p.vx = 0;
       p.vz = 0;
       p.plan = null;
+      p.firstTimeShot = null;
       p.curveTable = null;
       p.curveDist = 0;
       p.curveActive = false;
@@ -346,6 +352,7 @@ export class MatchSimulation {
         gkDiveCooldown: Math.round(p.gkDiveCooldown * 100) / 100,
         gkDiveDir: p.gkDiveDir,
         ready: p.ready,
+        hasFirstTimeShot: Boolean(p.firstTimeShot),
         plan: showPlan ? p.plan : null,
       };
     });
@@ -394,13 +401,20 @@ export class MatchSimulation {
     const isCarrier = this.ball.ownerId === p.id;
     let action = rawPlan.action || 'move';
     if (!isCarrier) {
-      // Outfield without ball is strictly restricted to movement only
-      action = 'move';
+      if (
+        action === 'first_time_shot' &&
+        canUseFirstTimeShot(p, { pitch: this.pitch, players: this.players, ball: this.ball })
+      ) {
+        action = 'first_time_shot';
+      } else {
+        // Off-ball players outside opponent box (or without team advantage) are restricted to move
+        action = 'move';
+      }
     } else if (action !== 'shoot' && action !== 'pass' && action !== 'dribble') {
       action = 'dribble';
     }
 
-    const isStrike = action === 'shoot' || action === 'pass';
+    const isStrike = action === 'shoot' || action === 'first_time_shot' || action === 'pass';
     const clamped = buildPlanFromAim(
       { x: p.x, z: p.z },
       rawPlan.p2,
@@ -554,6 +568,7 @@ export class MatchSimulation {
 
     for (const p of this.players) {
       p.plan = null;
+      p.firstTimeShot = null;
       p.curveActive = false;
       p.curveTable = null;
       p.curveDist = 0;
@@ -561,13 +576,25 @@ export class MatchSimulation {
       p.vx *= 0.25;
       p.vz *= 0.25;
     }
-    // Keep ball momentum gently damped into next planning phase
+    // Keep ball momentum gently damped into next planning phase.
+    // In Sokak (no nets), spot any missed ball that rolled past the endline cleanly back in play.
     if (!this.ball.ownerId) {
-      this.ball.vx *= 0.45;
-      this.ball.vz *= 0.45;
-      if (Math.hypot(this.ball.vx, this.ball.vz) < 0.4) {
+      const r = PHYSICS.BALL_RADIUS;
+      if (this.arena === 'sokak' && Math.abs(this.ball.x) > this.pitch.halfL - r) {
+        const s = Math.sign(this.ball.x) || 1;
+        this.ball.x = s * (this.pitch.halfL - 2.2);
+        this.ball.z = clamp(this.ball.z, -this.pitch.halfW + 1.5, this.pitch.halfW - 1.5);
         this.ball.vx = 0;
         this.ball.vz = 0;
+        this.ball.vy = 0;
+        this.ball.y = r;
+      } else {
+        this.ball.vx *= 0.45;
+        this.ball.vz *= 0.45;
+        if (Math.hypot(this.ball.vx, this.ball.vz) < 0.4) {
+          this.ball.vx = 0;
+          this.ball.vz = 0;
+        }
       }
     }
     this.ball.curveActive = false;
@@ -588,14 +615,29 @@ export class MatchSimulation {
       if (!plan) continue;
 
       const isCarrier = this.ball.ownerId === p.id;
-      if (isCarrier && (plan.action === 'shoot' || plan.action === 'pass')) {
-        this._launchBallCurve(p, plan);
+      p.firstTimeShot = null;
+      if (isCarrier && (plan.action === 'shoot' || plan.action === 'pass' || plan.action === 'first_time_shot')) {
+        const launchPlan = plan.action === 'first_time_shot' ? { ...plan, action: 'shoot' } : plan;
+        this._launchBallCurve(p, launchPlan);
         // Subtle follow-through lunge step by the kicker
-        const tan = buildArcLengthTable(plan.p0, plan.p1, plan.p2, 10).sampleAtDistance(0.1);
+        const tan = buildArcLengthTable(launchPlan.p0, launchPlan.p1, launchPlan.p2, 10).sampleAtDistance(0.1);
         p.facing = Math.atan2(tan.tz, tan.tx);
         p.vx = tan.tx * 2.5;
         p.vz = tan.tz * 2.5;
         p.kickAnim = 1.0;
+        p.plan = null;
+      } else if (!isCarrier && plan.action === 'first_time_shot') {
+        // Arm Event-Chained One-Touch Shot ("Gelişine Şut") — hold ready stance inside the box!
+        p.firstTimeShot = plan;
+        p.ftsOriginX = p.x;
+        p.ftsOriginZ = p.z;
+        p.curveActive = false;
+        p.curveTable = null;
+        p.curveDist = 0;
+        const aimAngle = Math.atan2(plan.p2.z - p.z, plan.p2.x - p.x);
+        p.facing = aimAngle;
+        p.vx = 0;
+        p.vz = 0;
         p.plan = null;
       } else {
         // Movement or Dribble
@@ -614,9 +656,9 @@ export class MatchSimulation {
     this._emit('phase_push', { turn: this.turnNumber });
   }
 
-  _launchBallCurve(player, plan) {
+  _launchBallCurve(player, plan, eventType = null) {
     const table = buildArcLengthTable(plan.p0, plan.p1, plan.p2, 36);
-    const isShoot = plan.action === 'shoot';
+    const isShoot = plan.action === 'shoot' || plan.action === 'first_time_shot';
     const lp = computeBallLaunchParams(plan.action, table.totalLength, plan.hitX || 0, plan.hitY || 0);
 
     const startSample = table.sampleAtDistance(0.1);
@@ -628,7 +670,7 @@ export class MatchSimulation {
     this.ball.curveTable = table;
     this.ball.curveDist = 0.05;
     this.ball.curveSpeed = lp.speed;
-    this.ball.curveAction = plan.action;
+    this.ball.curveAction = isShoot ? 'shoot' : 'pass';
     this.ball.dragMult = lp.dragMult;
     this.ball.backspin = lp.backspin;
     this.ball.topspin = lp.topspin;
@@ -637,7 +679,7 @@ export class MatchSimulation {
     this.ball.vy = lp.vy;
     this.ball.spin = (plan.hitX || 0) * (isShoot ? 18 : 10);
 
-    this._emit(isShoot ? 'kick' : 'pass', {
+    this._emit(eventType || (isShoot ? 'kick' : 'pass'), {
       team: player.team,
       x: this.ball.x,
       z: this.ball.z,
@@ -645,6 +687,10 @@ export class MatchSimulation {
       curved: Math.abs(plan.hitX || 0) > 0.12,
       chipped: (plan.hitY || 0) < -0.2,
     });
+  }
+
+  _getSokakRunoff() {
+    return this.pitch.halfL * 0.56;
   }
 
   _updateGoalkeepers(dt) {
@@ -752,6 +798,23 @@ export class MatchSimulation {
           p.vz = dt > 1e-5 ? (p.z - prevZ) / dt : s.tz * p.curveSpeed;
         }
         p.animPhase += Math.hypot(p.vx, p.vz) * dt * 1.9;
+      } else if (p.firstTimeShot && !this.ball.ownerId && this.ball.lastTouchTeam === p.team && p.stunnedTimer <= 0) {
+        // Hold ready stance, taking only a gentle step onto an approaching teammate pass
+        const db = Math.hypot(this.ball.x - p.x, this.ball.z - p.z);
+        const origDist = Math.hypot(p.x - p.ftsOriginX, p.z - p.ftsOriginZ);
+        if (db < 2.5 && db > 0.4 && origDist < 0.85) {
+          const sx = (this.ball.x - p.x) / db;
+          const sz = (this.ball.z - p.z) / db;
+          p.vx = sx * 3.4;
+          p.vz = sz * 3.4;
+          p.x += p.vx * dt;
+          p.z += p.vz * dt;
+          p.animPhase += 3.4 * dt * 1.4;
+        } else {
+          p.vx *= Math.exp(-PHYSICS.PLAYER_SLIDE_DRAG * dt);
+          p.vz *= Math.exp(-PHYSICS.PLAYER_SLIDE_DRAG * dt);
+          p.facing = Math.atan2(p.firstTimeShot.p2.z - p.z, p.firstTimeShot.p2.x - p.x);
+        }
       } else {
         p.x += p.vx * dt;
         p.z += p.vz * dt;
@@ -1023,8 +1086,8 @@ export class MatchSimulation {
   }
 
   _resolveBallOutfieldPickups() {
-    // Lofted chips & passes sail cleanly over outfield players!
-    if (this.ball.y > PHYSICS.PLAYER_HEIGHT) return;
+    // First-time volley ("Gelişine Şut") check has a slightly generous height & reach window!
+    if (this.ball.y > PHYSICS.PLAYER_HEIGHT + 0.35) return;
     for (const p of this.players) {
       if (p.role !== 'outfield') continue;
       if (p.id === this.ball.kickImmunityId && this.ball.kickImmunityTimer > 0) continue;
@@ -1033,6 +1096,36 @@ export class MatchSimulation {
       const dx = this.ball.x - p.x;
       const dz = this.ball.z - p.z;
       const dist = Math.hypot(dx, dz);
+
+      // Event-Chained One-Touch Shot ("Gelişine Şut"): triggers automatically on teammate pass!
+      if (p.firstTimeShot && this.ball.lastTouchTeam === p.team) {
+        const volleyDist = p.radius + PHYSICS.BALL_RADIUS + 0.42;
+        if (dist < volleyDist) {
+          const fts = p.firstTimeShot;
+          p.firstTimeShot = null;
+          const liveShot = buildPlanFromAim(
+            { x: this.ball.x, z: this.ball.z },
+            fts.p2,
+            'shoot',
+            this.pitch,
+            fts.hitX || 0,
+            fts.hitY || 0
+          );
+          if (liveShot) {
+            this._launchBallCurve(p, liveShot, 'first_time_shot');
+            p.facing = Math.atan2(liveShot.p2.z - p.z, liveShot.p2.x - p.x);
+            p.kickAnim = 1.0;
+            // Guarantee enough remaining PUSH! time for the chained shot to reach goal / GK
+            if (this.phaseTimer < 1.65) {
+              this.phaseTimer = 1.65;
+              this.phaseDuration = Math.max(this.phaseDuration, this.phaseElapsed + this.phaseTimer);
+            }
+            return;
+          }
+        }
+      }
+
+      if (this.ball.y > PHYSICS.PLAYER_HEIGHT) continue;
       const minDist = p.radius + PHYSICS.BALL_RADIUS + 0.14;
       if (dist < minDist) {
         const ballSpd = Math.hypot(this.ball.vx, this.ball.vz);
@@ -1068,48 +1161,60 @@ export class MatchSimulation {
 
   _resolveBallWallsAndGoals() {
     const r = PHYSICS.BALL_RADIUS;
+    const isSokak = this.arena === 'sokak';
     const inGoalMouthZ = Math.abs(this.ball.z) < this.pitch.goalHalfW - r * 0.25;
+    const barY = this.pitch.goalHeight || 3.15;
 
-    // Check Goal Scoring + Crossbar collision!
+    // Check Goal Scoring (+ Crossbar for netted/roofed arenas; NO crossbar/net in Sokak!)
     if (inGoalMouthZ) {
-      const barY = this.pitch.goalHeight || 3.15;
       const crossingLeft = this.ball.x < -this.pitch.halfL - r * 0.35;
       const crossingRight = this.ball.x > this.pitch.halfL + r * 0.35;
       if (crossingLeft || crossingRight) {
-        if (this.ball.y >= barY - r * 0.25 && this.ball.y <= barY + r * 1.15) {
-          // Clang off the crossbar!
-          this.ball.x = crossingLeft ? -this.pitch.halfL + r : this.pitch.halfL - r;
-          this.ball.vx = -this.ball.vx * PHYSICS.POST_RESTITUTION;
-          this.ball.vy = Math.abs(this.ball.vy) * 0.35 + 1.5;
-          this.ball.curveActive = false;
-          this._emit('post', { x: this.ball.x, z: this.ball.z });
+        if (isSokak) {
+          // Open behind-the-goal street: valid goal height registers GOAL immediately while ball keeps rolling!
+          if (this.ball.y <= barY && !this.isClientReplica) {
+            this._registerGoal(crossingLeft ? 'red' : 'blue');
+            return;
+          }
+          // High misses continue flying naturally into the behind-the-goal street run-off zone!
+        } else {
+          if (this.ball.y >= barY - r * 0.25 && this.ball.y <= barY + r * 1.15) {
+            // Clang off the crossbar!
+            this.ball.x = crossingLeft ? -this.pitch.halfL + r : this.pitch.halfL - r;
+            this.ball.vx = -this.ball.vx * PHYSICS.POST_RESTITUTION;
+            this.ball.vy = Math.abs(this.ball.vy) * 0.35 + 1.5;
+            this.ball.curveActive = false;
+            this._emit('post', { x: this.ball.x, z: this.ball.z });
+            return;
+          }
+          if (this.ball.y > barY + r * 1.15) {
+            // Over the crossbar — rebounds off upper boundary instead of counting as a goal
+            this.ball.x = crossingLeft ? -this.pitch.halfL + r : this.pitch.halfL - r;
+            this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION * 0.6;
+            this.ball.curveActive = false;
+            this._emit('bounce', { x: this.ball.x, z: this.ball.z });
+            return;
+          }
+          if (!this.isClientReplica) {
+            this._registerGoal(crossingLeft ? 'red' : 'blue');
+          }
           return;
         }
-        if (this.ball.y > barY + r * 1.15) {
-          // Over the crossbar — rebounds off stadium boundary instead of counting as a goal
-          this.ball.x = crossingLeft ? -this.pitch.halfL + r : this.pitch.halfL - r;
-          this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION * 0.6;
-          this.ball.curveActive = false;
-          this._emit('bounce', { x: this.ball.x, z: this.ball.z });
-          return;
-        }
-        if (!this.isClientReplica) {
-          this._registerGoal(crossingLeft ? 'red' : 'blue');
-        }
-        return;
       }
     }
 
-    // Sidelines
-    if (this.ball.z < -this.pitch.halfW + r) {
-      this.ball.z = -this.pitch.halfW + r;
+    // Sidelines (slightly wider outer street curbs once ball enters Sokak behind-the-goal run-off)
+    const inSokakRunoff = isSokak && Math.abs(this.ball.x) > this.pitch.halfL + r;
+    const sideBound = inSokakRunoff ? this.pitch.halfW + 1.85 : this.pitch.halfW;
+    if (this.ball.z < -sideBound + r) {
+      this.ball.z = -sideBound + r;
       if (this.ball.vz < 0) {
         this.ball.vz = -this.ball.vz * PHYSICS.WALL_RESTITUTION;
         this.ball.curveActive = false;
         this._emit('bounce', { x: this.ball.x, z: this.ball.z });
       }
-    } else if (this.ball.z > this.pitch.halfW - r) {
-      this.ball.z = this.pitch.halfW - r;
+    } else if (this.ball.z > sideBound - r) {
+      this.ball.z = sideBound - r;
       if (this.ball.vz > 0) {
         this.ball.vz = -this.ball.vz * PHYSICS.WALL_RESTITUTION;
         this.ball.curveActive = false;
@@ -1117,36 +1222,76 @@ export class MatchSimulation {
       }
     }
 
-    // End walls (outside the goal mouth)
+    // End walls / Goal-flank parked cars
     if (!inGoalMouthZ) {
-      if (this.ball.x < -this.pitch.halfL + r) {
-        this.ball.x = -this.pitch.halfL + r;
+      if (isSokak) {
+        const hitFlankCar = Math.abs(this.ball.z) >= this.pitch.goalHalfW + 0.1 && this.ball.y <= 1.55;
+        // Balls approaching the parked cars flanking the goals from the field side bounce back into play
+        if (hitFlankCar) {
+          if (this.ball.x < -this.pitch.halfL + r && this.ball.x > -this.pitch.halfL - 1.2 && this.ball.vx < 0) {
+            this.ball.x = -this.pitch.halfL + r;
+            this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION;
+            this.ball.curveActive = false;
+            this._emit('bounce', { x: this.ball.x, z: this.ball.z });
+          } else if (this.ball.x > this.pitch.halfL - r && this.ball.x < this.pitch.halfL + 1.2 && this.ball.vx > 0) {
+            this.ball.x = this.pitch.halfL - r;
+            this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION;
+            this.ball.curveActive = false;
+            this._emit('bounce', { x: this.ball.x, z: this.ball.z });
+          }
+        }
+      } else {
+        if (this.ball.x < -this.pitch.halfL + r) {
+          this.ball.x = -this.pitch.halfL + r;
+          if (this.ball.vx < 0) {
+            this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION;
+            this.ball.curveActive = false;
+            this._emit('bounce', { x: this.ball.x, z: this.ball.z });
+          }
+        } else if (this.ball.x > this.pitch.halfL - r) {
+          this.ball.x = this.pitch.halfL - r;
+          if (this.ball.vx > 0) {
+            this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION;
+            this.ball.curveActive = false;
+            this._emit('bounce', { x: this.ball.x, z: this.ball.z });
+          }
+        }
+      }
+    }
+
+    // Outer street curb boundary behind both goals in Sokak
+    if (isSokak) {
+      const outerX = this.pitch.halfL + this._getSokakRunoff();
+      if (this.ball.x < -outerX + r) {
+        this.ball.x = -outerX + r;
         if (this.ball.vx < 0) {
-          this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION;
+          this.ball.vx = -this.ball.vx * 0.55;
           this.ball.curveActive = false;
           this._emit('bounce', { x: this.ball.x, z: this.ball.z });
         }
-      } else if (this.ball.x > this.pitch.halfL - r) {
-        this.ball.x = this.pitch.halfL - r;
+      } else if (this.ball.x > outerX - r) {
+        this.ball.x = outerX - r;
         if (this.ball.vx > 0) {
-          this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION;
+          this.ball.vx = -this.ball.vx * 0.55;
           this.ball.curveActive = false;
           this._emit('bounce', { x: this.ball.x, z: this.ball.z });
         }
       }
     }
 
-    // Corner bevels
-    const bev = resolveCornerBevel(this.ball.x, this.ball.z, this.pitch, r);
-    if (bev.hit) {
-      this.ball.x = bev.x;
-      this.ball.z = bev.z;
-      const vn = this.ball.vx * bev.nx + this.ball.vz * bev.nz;
-      if (vn < 0) {
-        this.ball.vx -= (1 + PHYSICS.WALL_RESTITUTION) * vn * bev.nx;
-        this.ball.vz -= (1 + PHYSICS.WALL_RESTITUTION) * vn * bev.nz;
-        this.ball.curveActive = false;
-        this._emit('bounce', { x: this.ball.x, z: this.ball.z });
+    // Corner bevels (only inside main playable field)
+    if (!inSokakRunoff) {
+      const bev = resolveCornerBevel(this.ball.x, this.ball.z, this.pitch, r);
+      if (bev.hit) {
+        this.ball.x = bev.x;
+        this.ball.z = bev.z;
+        const vn = this.ball.vx * bev.nx + this.ball.vz * bev.nz;
+        if (vn < 0) {
+          this.ball.vx -= (1 + PHYSICS.WALL_RESTITUTION) * vn * bev.nx;
+          this.ball.vz -= (1 + PHYSICS.WALL_RESTITUTION) * vn * bev.nz;
+          this.ball.curveActive = false;
+          this._emit('bounce', { x: this.ball.x, z: this.ball.z });
+        }
       }
     }
   }
@@ -1156,9 +1301,15 @@ export class MatchSimulation {
     this.lastScorerTeam = scoringTeam;
     this.ball.curveActive = false;
     this.ball.ownerId = null;
-    this.ball.vx *= 0.25;
-    this.ball.vz *= 0.25;
-    this.ball.vy = 2.8;
+    if (this.arena === 'sokak') {
+      // No net in Sokak: ball keeps realistic rolling/flying momentum into the behind-the-goal run-off!
+      this.ball.vx *= 0.88;
+      this.ball.vz *= 0.88;
+    } else {
+      this.ball.vx *= 0.25;
+      this.ball.vz *= 0.25;
+      this.ball.vy = 2.8;
+    }
 
     this._emit('goal', { team: scoringTeam, score: { ...this.score } });
 
@@ -1177,20 +1328,36 @@ export class MatchSimulation {
 
   _updateGoalCelebrationBall(dt) {
     const sign = this.lastScorerTeam === 'blue' ? 1 : -1;
+    const isSokak = this.arena === 'sokak';
     this.ball.x += this.ball.vx * dt;
     this.ball.z += this.ball.vz * dt;
-    this.ball.vx *= Math.exp(-3.5 * dt);
-    this.ball.vz *= Math.exp(-3.5 * dt);
+    const dragRate = isSokak ? 1.15 : 3.5;
+    this.ball.vx *= Math.exp(-dragRate * dt);
+    this.ball.vz *= Math.exp(-dragRate * dt);
+
     const minNetX = sign * (this.pitch.halfL + PHYSICS.BALL_RADIUS * 0.5);
-    const maxNetX = sign * (this.pitch.halfL + this.pitch.goalDepth - PHYSICS.BALL_RADIUS);
-    if (sign > 0) this.ball.x = clamp(this.ball.x, minNetX, maxNetX);
-    else this.ball.x = clamp(this.ball.x, maxNetX, minNetX);
-    this.ball.z = clamp(this.ball.z, -this.pitch.goalHalfW + PHYSICS.BALL_RADIUS, this.pitch.goalHalfW - PHYSICS.BALL_RADIUS);
+    const maxDepth = isSokak ? this._getSokakRunoff() : this.pitch.goalDepth;
+    const maxNetX = sign * (this.pitch.halfL + maxDepth - PHYSICS.BALL_RADIUS);
+    if (sign > 0) {
+      if (this.ball.x < minNetX) this.ball.x = minNetX;
+      if (this.ball.x > maxNetX) {
+        this.ball.x = maxNetX;
+        this.ball.vx = -Math.abs(this.ball.vx) * 0.45;
+      }
+    } else {
+      if (this.ball.x > minNetX) this.ball.x = minNetX;
+      if (this.ball.x < maxNetX) {
+        this.ball.x = maxNetX;
+        this.ball.vx = Math.abs(this.ball.vx) * 0.45;
+      }
+    }
+    const maxZ = isSokak ? this.pitch.halfW + 1.6 : this.pitch.goalHalfW - PHYSICS.BALL_RADIUS;
+    this.ball.z = clamp(this.ball.z, -maxZ, maxZ);
     this.ball.vy -= PHYSICS.GRAVITY * dt;
     this.ball.y += this.ball.vy * dt;
     if (this.ball.y < PHYSICS.BALL_RADIUS) {
       this.ball.y = PHYSICS.BALL_RADIUS;
-      this.ball.vy = -this.ball.vy * 0.45;
+      this.ball.vy = -this.ball.vy * (isSokak ? 0.52 : 0.45);
     }
   }
 
@@ -1268,6 +1435,15 @@ export class MatchSimulation {
         let plan = null;
         if (this.ball.ownerId === p.id) {
           plan = this._aiPlanBallCarrier(p, ctx);
+        } else if (
+          ctx.ownTeamHasBall &&
+          ctx.owner &&
+          isInOpponentPenaltyBox(p, this.pitch) &&
+          dist2D(p.x, p.z, ctx.owner.x, ctx.owner.z) <= PHYSICS.MAX_PASS_RANGE * 0.92 &&
+          Math.random() < 0.72
+        ) {
+          // Bot inside opponent's penalty box can arm a first-time volley ("Gelişine Şut")!
+          plan = this._aiPlanFirstTimeShot(p, ctx);
         } else {
           switch (p.aiRole) {
             case 'anchor':
@@ -1629,6 +1805,22 @@ export class MatchSimulation {
     return this._aiPlanSupport(bot, ctx, []);
   }
 
+  _aiPlanFirstTimeShot(bot, ctx) {
+    const { attackDir, oppGoalX } = ctx;
+    const oppGk = this.players.find((p) => p.team !== bot.team && p.role === 'gk');
+    const tz = oppGk && oppGk.z > 0 ? -this.pitch.goalHalfW * 0.68 : this.pitch.goalHalfW * 0.68;
+    const hx = oppGk && oppGk.z > 0 ? 0.42 : -0.42;
+    const hy = Math.random() < 0.28 ? -0.35 : 0.45;
+    return buildPlanFromAim(
+      { x: bot.x, z: bot.z },
+      { x: oppGoalX + attackDir * 0.6, z: tz },
+      'first_time_shot',
+      this.pitch,
+      hx,
+      hy
+    );
+  }
+
   _aiPlanBallCarrier(bot, ctx) {
     const attackDir = ctx ? ctx.attackDir : (bot.team === 'blue' ? 1 : -1);
     const goalX = attackDir * this.pitch.halfL;
@@ -1700,9 +1892,10 @@ export class MatchSimulation {
     );
 
     for (const mate of mates) {
-      // Lead the pass toward the teammate's active planned run destination!
-      const leadX = mate.plan?.p2 ? lerp(mate.x, mate.plan.p2.x, 0.72) : mate.x + attackDir * 1.6;
-      const leadZ = mate.plan?.p2 ? lerp(mate.z, mate.plan.p2.z, 0.72) : mate.z;
+      const isFtsReady = mate.plan?.action === 'first_time_shot';
+      // Lead pass toward teammate's planned run (or directly onto their foot if holding for Gelişine Şut!)
+      const leadX = isFtsReady ? mate.x : mate.plan?.p2 ? lerp(mate.x, mate.plan.p2.x, 0.72) : mate.x + attackDir * 1.6;
+      const leadZ = isFtsReady ? mate.z : mate.plan?.p2 ? lerp(mate.z, mate.plan.p2.z, 0.72) : mate.z;
       const target = {
         x: clamp(leadX, -this.pitch.halfL + 1.8, this.pitch.halfL - 1.8),
         z: clamp(leadZ, -this.pitch.halfW + 1.5, this.pitch.halfW - 1.5),
@@ -1711,11 +1904,12 @@ export class MatchSimulation {
       if (passDist < 2.2 || passDist > PHYSICS.MAX_PASS_RANGE * 0.94) continue;
 
       const roleBonus =
-        mate.aiRole === 'runner' || mate.aiRole === 'hybrid_4v4'
+        (isFtsReady ? 2.4 : 0) +
+        (mate.aiRole === 'runner' || mate.aiRole === 'hybrid_4v4'
           ? 1.4
           : mate.aiRole === 'support' || mate.aiRole === 'hybrid_3v3'
             ? 1.0
-            : -0.5;
+            : -0.5);
 
       for (const [hx, hy] of [[0, 0], [0.55, 0], [-0.55, 0], [0, -0.72]]) {
         const plan = buildPlanFromAim({ x: bot.x, z: bot.z }, target, 'pass', this.pitch, hx, hy);

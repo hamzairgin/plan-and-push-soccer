@@ -8,6 +8,7 @@ export class InputController {
     this.callbacks = callbacks; // { getContext, onPlanChange, onReadyToggle, onGkInput, onActionChange }
 
     this.selectedAction = 'shoot';
+    this.offballAction = 'move';
     this.hitX = 0;
     this.hitY = 0;
     this.isDragging = false;
@@ -48,8 +49,10 @@ export class InputController {
     this.isDragging = false;
     this.aimTarget = null;
     this.previewPlan = null;
+    this.offballAction = 'move';
     this.hitX = 0;
     this.hitY = 0;
+    this.callbacks.onOffballActionChange?.('move');
   }
 
   setStrikePoint(rawX, rawY) {
@@ -57,7 +60,13 @@ export class InputController {
     this.hitX = sp.hitX;
     this.hitY = sp.hitY;
     const ctx = this.callbacks.getContext();
-    if (ctx && ctx.phase === 'plan' && ctx.localPlayer && ctx.localPlayer.role === 'outfield' && ctx.isCarrier) {
+    const canAimStrike =
+      ctx &&
+      ctx.phase === 'plan' &&
+      ctx.localPlayer &&
+      ctx.localPlayer.role === 'outfield' &&
+      (ctx.isCarrier || (ctx.canFirstTimeShot && this.offballAction === 'first_time_shot'));
+    if (canAimStrike) {
       if (!this.aimTarget && ctx.localPlayer.plan) {
         this.aimTarget = { x: ctx.localPlayer.plan.p2.x, z: ctx.localPlayer.plan.p2.z };
       }
@@ -67,6 +76,22 @@ export class InputController {
       }
     }
     return sp;
+  }
+
+  setOffballAction(action) {
+    if (action !== 'move' && action !== 'first_time_shot') return;
+    this.offballAction = action;
+    const ctx = this.callbacks.getContext();
+    if (ctx && ctx.phase === 'plan' && ctx.localPlayer && ctx.localPlayer.role === 'outfield' && !ctx.isCarrier) {
+      if (!this.aimTarget && ctx.localPlayer.plan) {
+        this.aimTarget = { x: ctx.localPlayer.plan.p2.x, z: ctx.localPlayer.plan.p2.z };
+      }
+      if (this.aimTarget) {
+        this._rebuildPreview(ctx);
+        this.callbacks.onPlanChange(this.previewPlan);
+      }
+    }
+    this.callbacks.onOffballActionChange?.(action);
   }
 
   setAction(action) {
@@ -86,7 +111,11 @@ export class InputController {
   }
 
   _getEffectiveAction(ctx) {
-    if (!ctx.isCarrier) return 'move';
+    if (!ctx.isCarrier) {
+      return ctx.canFirstTimeShot && this.offballAction === 'first_time_shot'
+        ? 'first_time_shot'
+        : 'move';
+    }
     return this.selectedAction;
   }
 
@@ -97,7 +126,7 @@ export class InputController {
       return;
     }
     const action = this._getEffectiveAction(ctx);
-    const isBallStrike = action === 'shoot' || action === 'pass';
+    const isBallStrike = action === 'shoot' || action === 'first_time_shot' || action === 'pass';
     this.previewPlan = buildPlanFromAim(
       { x: p.x, z: p.z },
       this.aimTarget,
@@ -192,6 +221,8 @@ export class InputController {
     if (code === 'Digit1' && ctx.isCarrier) this.setAction('shoot');
     else if (code === 'Digit2' && ctx.isCarrier) this.setAction('pass');
     else if (code === 'Digit3' && ctx.isCarrier) this.setAction('dribble');
+    else if (code === 'Digit1' && !ctx.isCarrier && ctx.canFirstTimeShot) this.setOffballAction('first_time_shot');
+    else if (code === 'Digit2' && !ctx.isCarrier && ctx.canFirstTimeShot) this.setOffballAction('move');
     else if (code === 'Space' && ctx.phase === 'plan') {
       e.preventDefault();
       this.callbacks.onReadyToggle();

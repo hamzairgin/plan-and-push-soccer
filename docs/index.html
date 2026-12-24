@@ -309,9 +309,14 @@
           <button id="btn-ready-carrier" class="ready-btn">HAZIR! <kbd>Space</kbd></button>
         </div>
 
-        <!-- Off-ball Outfield Movement -->
+        <!-- Off-ball Outfield Movement (+ Gelişine Şut inside opponent's penalty box!) -->
         <div id="offball-actions" class="bar-group hidden">
-          <div class="role-pill">🏃 HAREKET</div>
+          <button id="btn-offball-fts" class="action-btn fts hidden" data-offball-action="first_time_shot">
+            <kbd>1</kbd> <span class="act-ico">⚡</span> <span class="act-lbl">ŞUT (Gelişine)</span>
+          </button>
+          <button id="btn-offball-move" class="action-btn move active" data-offball-action="move">
+            <kbd>2</kbd> <span class="act-ico">🏃</span> <span class="act-lbl">HAREKET</span>
+          </button>
           <button id="btn-ready-offball" class="ready-btn">HAZIR! <kbd>Space</kbd></button>
         </div>
 
