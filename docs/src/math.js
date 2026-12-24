@@ -302,6 +302,18 @@ export function sample3DTrajectory(plan, count = 24, outBuffer = null) {
 }
 
 /**
+ * Computes minimum distance from a line segment (a -> b) to point p (for passing-lane clearance).
+ */
+export function minDistToSegment(ax, az, bx, bz, px, pz) {
+  const vx = bx - ax;
+  const vz = bz - az;
+  const lenSq = vx * vx + vz * vz;
+  if (lenSq < 1e-6) return Math.hypot(px - ax, pz - az);
+  const t = clamp(((px - ax) * vx + (pz - az) * vz) / lenSq, 0, 1);
+  return Math.hypot(px - (ax + vx * t), pz - (az + vz * t));
+}
+
+/**
  * Computes minimum distance from a quadratic Bezier curve to a point (for AI lane clearance).
  */
 export function minDistToCurve(plan, px, pz, samples = 14) {
