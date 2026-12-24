@@ -188,19 +188,24 @@ export function buildPlanFromAim(p0Input, p2Input, action, pitch, hitX = 0, hitY
   const isBallStrike = safeAction === 'shoot' || safeAction === 'pass';
   const sp = isBallStrike ? clampStrikePoint(hitX, hitY) : { hitX: 0, hitY: 0 };
 
-  // Left-hand normal viewed from +Y above: for u=(1,0), L=(0,-1) which is north/left!
+  // Physically accurate Magnus curl via right-hand normal viewed from +Y above:
+  // For unit aim u = (ux, uz), right-hand normal is R = (-uz, ux) and left-hand normal is L = (uz, -ux).
+  // Quadratic Bézier acceleration is B''(t) = 4 * (mid - p1), so placing p1 along +R bows out to the right
+  // and curves COUNTER-CLOCKWISE (right-to-left, accelerating along +L) into p2!
+  // - Right strike (hitX > 0): bows right, curves RIGHT -> LEFT (CCW from above).
+  // - Left strike (hitX < 0): bows left, curves LEFT -> RIGHT (CW from above).
   const ux = dx / chordLen;
   const uz = dz / chordLen;
-  const lx = uz;
-  const lz = -ux;
+  const rx = -uz;
+  const rz = ux;
 
   const curveLimit = isBallStrike ? STRIKE_CURVE_LIMITS[safeAction] : 0;
   const deflect = sp.hitX * curveLimit * chordLen;
   const midX = (p0.x + p2.x) * 0.5;
   const midZ = (p0.z + p2.z) * 0.5;
   const p1 = {
-    x: round2(midX + lx * (deflect * 2)),
-    z: round2(midZ + lz * (deflect * 2)),
+    x: round2(midX + rx * (deflect * 2)),
+    z: round2(midZ + rz * (deflect * 2)),
   };
 
   const table = buildArcLengthTable(p0, p1, p2, 24);

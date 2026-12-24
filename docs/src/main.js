@@ -223,14 +223,20 @@ function updateStrikeWidgetUI(hitX, hitY) {
   reticle.style.top = `${topPct}%`;
 
   const parts = [];
-  if (Math.abs(hitX) < 0.14 && Math.abs(hitY) < 0.14) {
+  const hasH = Math.abs(hitX) >= 0.14;
+  const hasV = Math.abs(hitY) >= 0.14;
+  if (!hasH && !hasV) {
     label.textContent = 'Merkez • Düz';
     return;
   }
-  if (hitX > 0.14) parts.push('Sol Falso');
-  else if (hitX < -0.14) parts.push('Sağ Falso');
-  if (hitY < -0.14) parts.push('Aşırtma');
-  else if (hitY > 0.14) parts.push('Sert Alçak');
+  if (hasH && !hasV) {
+    label.textContent = hitX > 0 ? 'Sağdan Sola Falso' : 'Soldan Sağa Falso';
+    return;
+  }
+  if (hitX >= 0.14) parts.push('Sola Kavis');
+  else if (hitX <= -0.14) parts.push('Sağa Kavis');
+  if (hitY <= -0.14) parts.push('Aşırtma');
+  else if (hitY >= 0.14) parts.push('Sert Alçak');
   label.textContent = parts.join(' • ');
 }
 
