@@ -2,6 +2,7 @@
 // - Reliable channel ('rel'): lobby updates, phase transitions, turn_start, ready, kickoff/goals
 // - Unreliable unordered channel ('fast'): 10 Hz plan previews, 18 Hz GK rail updates, 15 Hz soft corrections, ping/pong
 import { MatchSimulation } from './simulation.js';
+import { DEFAULT_ARENA, sanitizeArenaId } from './constants.js';
 import { clamp, round2 } from './math.js';
 
 const PEER_PREFIX = 'ppsoccer-v1-';
@@ -31,6 +32,7 @@ export class PeerMultiplayer {
 
     // Host-only state
     this.teamSize = 3;
+    this.arena = DEFAULT_ARENA;
     this.fillBots = true;
     this.lobbyState = 'lobby';
     this.slots = {};
@@ -161,7 +163,7 @@ export class PeerMultiplayer {
   }
 
   // ==================== HOST ROOM ====================
-  async createRoom(name, teamSize = 3) {
+  async createRoom(name, teamSize = 3, arena = DEFAULT_ARENA) {
     if (typeof window.Peer !== 'function') {
       this._emit({ type: 'error', message: 'PeerJS failed to load. Refresh and try again.' });
       return;
@@ -171,6 +173,7 @@ export class PeerMultiplayer {
     this.clientId = 'host';
     this.myName = (name || 'Host').trim().slice(0, 14) || 'Host';
     this.teamSize = clamp(Math.round(Number(teamSize) || 3), 2, 5);
+    this.arena = sanitizeArenaId(arena);
     this.fillBots = true;
     this.lobbyState = 'lobby';
     this._status('Creating room…');
@@ -536,6 +539,7 @@ export class PeerMultiplayer {
       code: this.roomCode,
       hostId: 'host',
       teamSize: this.teamSize,
+      arena: this.arena,
       fillBots: this.fillBots,
       state: this.lobbyState,
       slots: slotsList,
@@ -780,6 +784,9 @@ export class PeerMultiplayer {
       this.teamSize = clamp(Math.round(Number(config.teamSize) || 3), 2, 5);
       this._pruneSlotsForSize();
     }
+    if (config.arena !== undefined) {
+      this.arena = sanitizeArenaId(config.arena);
+    }
     if (config.fillBots !== undefined) {
       this.fillBots = Boolean(config.fillBots);
     }
@@ -812,6 +819,7 @@ export class PeerMultiplayer {
     this.hostAiSentTurn = -1;
     this.hostSim = new MatchSimulation({
       teamSize: this.teamSize,
+      arena: this.arena,
       slotAssignments: this.slots,
     });
 
@@ -822,6 +830,7 @@ export class PeerMultiplayer {
       playerId: hostSlot ? hostSlot.sid : null,
       team: hostSlot ? hostSlot.info.team : 'blue',
       teamSize: this.teamSize,
+      arena: this.arena,
       code: this.roomCode,
       slots: this.slots,
       isHost: true,
@@ -835,6 +844,7 @@ export class PeerMultiplayer {
         playerId: gSlot ? gSlot.sid : null,
         team: gSlot ? gSlot.info.team : 'blue',
         teamSize: this.teamSize,
+        arena: this.arena,
         code: this.roomCode,
         slots: this.slots,
         isHost: false,

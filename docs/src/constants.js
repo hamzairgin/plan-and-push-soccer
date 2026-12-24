@@ -196,3 +196,30 @@ export function getPitchConfig(teamSize) {
   const clamped = Math.max(2, Math.min(5, Math.round(Number(teamSize) || 3)));
   return PITCH_CONFIGS[clamped];
 }
+
+export const DEFAULT_ARENA = 'sokak';
+
+export const ARENAS = {
+  sokak: {
+    id: 'sokak',
+    label: 'Sokak',
+    icon: '🚗',
+    desc: 'Asfalt sokak • Taş direkler • Park etmiş arabalar',
+  },
+  halisaha: {
+    id: 'halisaha',
+    label: 'Halısaha',
+    icon: '🏟️',
+    desc: 'Çizgili suni çim • Tel örgü kafes • Gece projektörleri',
+  },
+  orman: {
+    id: 'orman',
+    label: 'Orman',
+    icon: '🌲',
+    desc: 'Doğal çim • Ağaç direkler • Orman açıklığı',
+  },
+};
+
+export function sanitizeArenaId(id) {
+  return ARENAS[id] ? id : DEFAULT_ARENA;
+}

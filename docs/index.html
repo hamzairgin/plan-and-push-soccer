@@ -32,6 +32,16 @@
         <div id="menu-size-desc" class="size-desc">1 GK + 2 Outfield • 1.25x Medium Pitch</div>
       </div>
 
+      <div class="menu-section">
+        <div class="section-label">SAHA SEÇİMİ</div>
+        <div class="arena-pills" id="menu-arena-pills">
+          <button class="pill-btn arena-btn active" data-arena="sokak">🚗 Sokak</button>
+          <button class="pill-btn arena-btn" data-arena="halisaha">🏟️ Halısaha</button>
+          <button class="pill-btn arena-btn" data-arena="orman">🌲 Orman</button>
+        </div>
+        <div id="menu-arena-desc" class="size-desc">Asfalt sokak • Taş direkler • Park etmiş arabalar</div>
+      </div>
+
       <div class="mode-buttons">
         <button id="btn-open-training" class="cta-btn btn-emerald">
           <span class="btn-icon">⚽</span> Training
@@ -64,6 +74,15 @@
           <button class="pill-btn active" data-size="3">3v3</button>
           <button class="pill-btn" data-size="4">4v4</button>
           <button class="pill-btn" data-size="5">5v5</button>
+        </div>
+      </div>
+
+      <div class="menu-section">
+        <div class="section-label">SAHA SEÇİMİ</div>
+        <div class="arena-pills" id="train-arena-pills">
+          <button class="pill-btn arena-btn active" data-arena="sokak">🚗 Sokak</button>
+          <button class="pill-btn arena-btn" data-arena="halisaha">🏟️ Halısaha</button>
+          <button class="pill-btn arena-btn" data-arena="orman">🌲 Orman</button>
         </div>
       </div>
 
@@ -125,6 +144,14 @@
           </div>
           <button id="btn-create-room" class="cta-btn btn-emerald tiny-cta">+ Create Room (Host)</button>
         </div>
+        <div class="online-arena-row">
+          <span class="section-label" style="margin:0;">SAHA:</span>
+          <div class="arena-pills compact" id="online-arena-pills">
+            <button class="pill-btn arena-btn active" data-arena="sokak">🚗 Sokak</button>
+            <button class="pill-btn arena-btn" data-arena="halisaha">🏟️ Halısaha</button>
+            <button class="pill-btn arena-btn" data-arena="orman">🌲 Orman</button>
+          </div>
+        </div>
       </div>
 
       <div class="tip-box" style="margin-bottom:8px;">
@@ -176,6 +203,14 @@
             <button class="pill-btn" data-size="5">5v5</button>
           </div>
         </div>
+        <div class="host-arena-wrap">
+          <span class="section-label" style="margin:0;">SAHA:</span>
+          <div class="arena-pills compact" id="lobby-arena-pills">
+            <button class="pill-btn arena-btn active" data-arena="sokak">🚗 Sokak</button>
+            <button class="pill-btn arena-btn" data-arena="halisaha">🏟️ Halısaha</button>
+            <button class="pill-btn arena-btn" data-arena="orman">🌲 Orman</button>
+          </div>
+        </div>
         <div class="host-checks">
           <label class="bot-toggle">
             <input id="lobby-fill-bots" type="checkbox" checked />
@@ -223,7 +258,6 @@
           <span class="score-label">KIRMIZI</span>
         </div>
       </div>
-      <div id="stadium-status" class="stadium-chip hidden">3D Stadyum yükleniyor…</div>
     </div>
 
     <!-- Top-Right Collapsible Settings Menu (expands left) -->

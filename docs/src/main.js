@@ -1,6 +1,6 @@
 // Main application controller wiring menus, Training Mode, Dual-Channel PeerJS 60 FPS Multiplayer,
 // interactive Ball Strike Point widget, Graphics toggle (High/Low), and FPS & Ping telemetry.
-import { PHYSICS, PITCH_CONFIGS } from './constants.js';
+import { ARENAS, DEFAULT_ARENA, PHYSICS, PITCH_CONFIGS, sanitizeArenaId } from './constants.js';
 import { MatchSimulation } from './simulation.js';
 import { GameRenderer } from './renderer.js';
 import { InputController } from './input.js';
@@ -19,6 +19,7 @@ const state = {
   screen: 'menu', // 'menu' | 'training' | 'online' | 'lobby' | 'match'
   mode: 'training', // 'training' | 'online'
   selectedSize: 3,
+  selectedArena: DEFAULT_ARENA,
   trainTeam: 'blue',
   trainRole: 'outfield',
   sim: null, // Used for BOTH Training AND Online local 60 FPS simulation (Host or Replica Guest!)
@@ -59,17 +60,6 @@ function applyGraphicsMode(mode) {
   }
 }
 applyGraphicsMode(savedGfx);
-
-renderer.onStadiumStatus = (status) => {
-  const el = $('stadium-status');
-  if (!el) return;
-  if (status === 'loading') {
-    el.textContent = '3D Stadyum yükleniyor…';
-    el.classList.remove('hidden');
-  } else {
-    el.classList.add('hidden');
-  }
-};
 
 // ==================== MOBILE ORIENTATION LOCK & LAYOUT INSETS ====================
 function isTouchOrMobile() {
@@ -283,7 +273,7 @@ $('btn-strike-center').addEventListener('click', () => {
 });
 
 // Keep a live diorama simulation running softly behind the main menu
-let menuPreviewSim = new MatchSimulation({ teamSize: state.selectedSize, humanTeam: 'blue', humanRole: 'outfield' });
+let menuPreviewSim = new MatchSimulation({ teamSize: state.selectedSize, arena: state.selectedArena, humanTeam: 'blue', humanRole: 'outfield' });
 
 function showScreen(name) {
   state.screen = name;
@@ -315,13 +305,29 @@ function syncSizePills(size) {
   });
   $('menu-size-desc').textContent = cfg.desc;
   if (state.screen === 'menu') {
-    menuPreviewSim = new MatchSimulation({ teamSize: state.selectedSize, humanTeam: 'blue', humanRole: 'outfield' });
+    menuPreviewSim = new MatchSimulation({ teamSize: state.selectedSize, arena: state.selectedArena, humanTeam: 'blue', humanRole: 'outfield' });
   }
+}
+
+function syncArenaPills(arena) {
+  state.selectedArena = sanitizeArenaId(arena);
+  const cfg = ARENAS[state.selectedArena];
+  ['menu-arena-pills', 'train-arena-pills', 'online-arena-pills'].forEach((gid) => {
+    const group = $(gid);
+    if (!group) return;
+    group.querySelectorAll('.pill-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.arena === state.selectedArena);
+    });
+  });
+  const descEl = $('menu-arena-desc');
+  if (descEl && cfg) descEl.textContent = cfg.desc;
+  if (menuPreviewSim) menuPreviewSim.arena = state.selectedArena;
 }
 
 function buildSimSnapshot(sim) {
   return {
     teamSize: sim.teamSize,
+    arena: sim.arena || state.selectedArena,
     pitch: sim.pitch,
     phase: sim.phase,
     phaseTimer: Math.max(0, sim.phaseTimer),
@@ -437,6 +443,7 @@ const net = new PeerMultiplayer({
         // Guest creates a local replica MatchSimulation to run 60 FPS deterministic PUSH! + zero-lag GK!
         state.sim = new MatchSimulation({
           teamSize: msg.teamSize,
+          arena: msg.arena || (state.lobby ? state.lobby.arena : DEFAULT_ARENA),
           slotAssignments: msg.slots,
           isClientReplica: true,
         });
@@ -529,6 +536,12 @@ function renderLobby() {
   $('lobby-size-pills').querySelectorAll('.pill-btn').forEach((btn) => {
     const s = Number(btn.dataset.size);
     btn.classList.toggle('active', s === lob.teamSize);
+    btn.disabled = !isHost;
+  });
+
+  const lobArena = sanitizeArenaId(lob.arena);
+  $('lobby-arena-pills')?.querySelectorAll('.pill-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.arena === lobArena);
     btn.disabled = !isHost;
   });
 
@@ -727,6 +740,26 @@ $('lobby-size-pills').querySelectorAll('.pill-btn').forEach((btn) => {
   });
 });
 
+['menu-arena-pills', 'train-arena-pills', 'online-arena-pills'].forEach((gid) => {
+  const group = $(gid);
+  if (!group) return;
+  group.querySelectorAll('.pill-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      audio.unlock();
+      audio.playButton();
+      syncArenaPills(btn.dataset.arena);
+    });
+  });
+});
+
+$('lobby-arena-pills')?.querySelectorAll('.pill-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (!net.isHost) return;
+    audio.playButton();
+    net.setLobbyConfig({ arena: btn.dataset.arena });
+  });
+});
+
 $('lobby-fill-bots').addEventListener('change', (e) => {
   net.setLobbyConfig({ fillBots: e.target.checked });
 });
@@ -819,7 +852,7 @@ $('btn-create-room').addEventListener('click', () => {
   audio.playButton();
   hideErrors();
   const name = $('player-name-input').value.trim() || 'Host';
-  net.createRoom(name, state.selectedSize);
+  net.createRoom(name, state.selectedSize, state.selectedArena);
 });
 $('btn-join-code').addEventListener('click', () => {
   audio.playButton();
@@ -899,6 +932,7 @@ function startTrainingMatch() {
   state.pingMs = null;
   state.sim = new MatchSimulation({
     teamSize: state.selectedSize,
+    arena: state.selectedArena,
     humanTeam: state.trainTeam,
     humanRole: state.trainRole,
   });
@@ -956,6 +990,7 @@ function loop(now) {
 }
 
 syncSizePills(3);
+syncArenaPills(DEFAULT_ARENA);
 showScreen('menu');
 requestAnimationFrame(loop);
 

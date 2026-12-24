@@ -5,6 +5,7 @@ import {
   RULES,
   TIMINGS,
   getPitchConfig,
+  sanitizeArenaId,
 } from './constants.js';
 import {
   buildArcLengthTable,
@@ -52,6 +53,7 @@ export class MatchSimulation {
   constructor(options = {}) {
     this.teamSize = clamp(Math.round(Number(options.teamSize) || 3), RULES.MIN_TEAM_SIZE, RULES.MAX_TEAM_SIZE);
     this.pitch = getPitchConfig(this.teamSize);
+    this.arena = sanitizeArenaId(options.arena);
     this.humanTeam = options.humanTeam || 'blue';
     this.humanRole = options.humanRole || 'outfield';
     this.slotAssignments = options.slotAssignments || null; // optional { [slotId]: { clientId, name } }
@@ -350,6 +352,7 @@ export class MatchSimulation {
 
     return {
       teamSize: this.teamSize,
+      arena: this.arena,
       pitch: this.pitch,
       phase: this.phase,
       phaseTimer: Math.max(0, Math.round(this.phaseTimer * 100) / 100),
