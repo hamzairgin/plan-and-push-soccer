@@ -1,8 +1,13 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="tr" translate="no">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="google" content="notranslate" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#2589ff" />
+  <link rel="manifest" href="manifest.json" />
   <title>Plan &amp; Push Soccer 3D</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -43,7 +48,7 @@
         <span><b>GK (Live!):</b> W/S, A/D, ←/→ or Drag slide • <b>Space / R-Click</b> dive</span>
       </div>
       <div class="menu-gfx-row">
-        <button id="btn-menu-gfx" class="gfx-pill-btn">⚡ Graphics: HIGH</button>
+        <button id="btn-menu-gfx" class="gfx-pill-btn">⚡ Grafik: YÜKSEK</button>
       </div>
     </div>
   </div>
@@ -201,101 +206,123 @@
   </div>
 
   <!-- ========== IN-MATCH HUD ========== -->
-  <div id="match-hud" class="hud hidden">
+  <div id="match-hud" class="hud hidden" translate="no">
     <!-- Top-Left Scoreboard -->
-    <div class="scoreboard">
-      <div class="score-team blue-side">
-        <span class="score-label">BLUE</span>
-        <span id="score-blue" class="score-num">0</span>
+    <div class="hud-top-left">
+      <div id="scoreboard" class="scoreboard">
+        <div class="score-team blue-side">
+          <span class="score-label">MAVİ</span>
+          <span id="score-blue" class="score-num">0</span>
+        </div>
+        <div class="score-mid">
+          <span id="hud-mode-badge" class="mini-badge">3v3</span>
+          <span id="hud-turn" class="turn-text">Tur 1</span>
+        </div>
+        <div class="score-team red-side">
+          <span id="score-red" class="score-num">0</span>
+          <span class="score-label">KIRMIZI</span>
+        </div>
       </div>
-      <div class="score-mid">
-        <span id="hud-mode-badge" class="mini-badge">3v3</span>
-        <span id="hud-turn" class="turn-text">Turn 1</span>
-      </div>
-      <div class="score-team red-side">
-        <span id="score-red" class="score-num">0</span>
-        <span class="score-label">RED</span>
-      </div>
+      <div id="stadium-status" class="stadium-chip hidden">3D Stadyum yükleniyor…</div>
     </div>
 
-    <!-- Top-Center Phase Banner -->
-    <div id="phase-banner" class="phase-banner phase-plan">
-      <div class="phase-row">
-        <span id="phase-text" class="phase-text">PLAN!</span>
-        <span id="phase-time" class="phase-time">6.0</span>
+    <!-- Top-Right Collapsible Settings Menu (expands left) -->
+    <div id="settings-wrapper" class="settings-wrapper">
+      <div id="settings-drawer" class="settings-drawer" aria-hidden="true">
+        <button id="btn-exit-match" class="drawer-btn exit-btn" title="Çıkış">✕ Çıkış</button>
+        <button id="btn-hud-gfx" class="drawer-btn gfx-btn" title="Grafik Kalitesi">Grafik: Yüksek</button>
+        <button id="btn-mute" class="drawer-btn mute-btn" title="Ses Aç/Kapat">🔊 Ses</button>
       </div>
-      <div class="phase-bar-bg">
-        <div id="phase-bar-fill" class="phase-bar-fill"></div>
-      </div>
+      <button id="btn-settings-toggle" class="icon-btn settings-gear" aria-expanded="false" aria-label="Ayarlar" title="Ayarlar">⚙️</button>
     </div>
 
-    <!-- Top-Right Utilities -->
-    <div class="hud-utils">
-      <div id="perf-badge" class="perf-chip">60 FPS</div>
-      <div id="stadium-status" class="stadium-chip hidden">Loading 3D Stadium…</div>
-      <button id="btn-hud-gfx" class="icon-btn gfx-btn" title="Toggle Graphics Quality">HIGH</button>
-      <button id="btn-mute" class="icon-btn" title="Toggle Sound">🔊</button>
-      <button id="btn-exit-match" class="icon-btn" title="Exit to Menu">✕</button>
-    </div>
-
-    <!-- Goal Splash Banner -->
+    <!-- Goal Splash Banner (centered in pitch area) -->
     <div id="goal-splash" class="goal-splash hidden">
       <div id="goal-splash-text" class="goal-splash-text">GOAL!</div>
-      <div id="goal-splash-sub" class="goal-splash-sub">BLUE SCORES!</div>
+      <div id="goal-splash-sub" class="goal-splash-sub">MAVİ GOL ATTI!</div>
     </div>
 
-    <!-- Interactive Ball Strike Point Selector (visible when Ball Carrier picks Shoot or Pass) -->
-    <div id="strike-widget" class="strike-widget hidden">
-      <div class="strike-header">
-        <span class="strike-title">STRIKE POINT</span>
-        <button id="btn-strike-center" class="strike-reset-btn" title="Reset to center (or double-click ball)">Center</button>
+    <!-- Right Dock: Ball Strike Point directly above Action Buttons -->
+    <div id="hud-right-dock" class="hud-right-dock">
+      <!-- Interactive Ball Strike Point Selector (visible when Ball Carrier picks Shoot or Pass) -->
+      <div id="strike-widget" class="strike-widget hidden">
+        <div class="strike-header">
+          <span class="strike-title">VURUŞ NOKTASI</span>
+          <button id="btn-strike-center" class="strike-reset-btn" title="Merkeze sıfırla (veya topa çift tıkla)">Merkez</button>
+        </div>
+        <div id="strike-pad" class="strike-pad" title="Vuruş noktasını sürükle • Merkeze almak için çift tıkla">
+          <canvas id="strike-ball-canvas" width="128" height="128"></canvas>
+          <div id="strike-reticle" class="strike-reticle">
+            <div class="strike-dot"></div>
+          </div>
+        </div>
+        <div id="strike-label" class="strike-label">Merkez • Düz</div>
       </div>
-      <div id="strike-pad" class="strike-pad" title="Drag contact point • Double-click to center">
-        <canvas id="strike-ball-canvas" width="128" height="128"></canvas>
-        <div id="strike-reticle" class="strike-reticle">
-          <div class="strike-dot"></div>
+
+      <!-- Bottom-Right Action Controls -->
+      <div id="control-bar" class="control-bar">
+        <!-- Ball Carrier Actions -->
+        <div id="carrier-actions" class="bar-group hidden">
+          <button class="action-btn shoot active" data-action="shoot">
+            <kbd>1</kbd> <span class="act-ico">🚀</span> <span class="act-lbl">ŞUT</span>
+          </button>
+          <button class="action-btn pass" data-action="pass">
+            <kbd>2</kbd> <span class="act-ico">🎯</span> <span class="act-lbl">PAS</span>
+          </button>
+          <button class="action-btn dribble" data-action="dribble">
+            <kbd>3</kbd> <span class="act-ico">⚡</span> <span class="act-lbl">DRİBLİNG</span>
+          </button>
+          <button id="btn-ready-carrier" class="ready-btn">HAZIR! <kbd>Space</kbd></button>
+        </div>
+
+        <!-- Off-ball Outfield Movement -->
+        <div id="offball-actions" class="bar-group hidden">
+          <div class="role-pill">🏃 HAREKET</div>
+          <button id="btn-ready-offball" class="ready-btn">HAZIR! <kbd>Space</kbd></button>
+        </div>
+
+        <!-- Push Phase Passive Indicator -->
+        <div id="push-indicator" class="bar-group hidden">
+          <div class="role-pill pushing">⚡ OYNANIYOR…</div>
+        </div>
+
+        <!-- Goalkeeper Real-Time Bar (Always active in PLAN & PUSH!) -->
+        <div id="gk-controls" class="bar-group hidden">
+          <div class="role-pill gk-pill">🧤 KALECİ</div>
+          <button id="btn-gk-dive" class="ready-btn dive-btn">DAL!</button>
+          <div class="dive-meter">
+            <span class="dive-label">DALIŞ</span>
+            <div class="dive-track"><div id="dive-fill" class="dive-fill"></div></div>
+          </div>
         </div>
       </div>
-      <div id="strike-label" class="strike-label">Center • Straight</div>
     </div>
 
-    <!-- Bottom-Center Controls Bar -->
-    <div id="control-bar" class="control-bar">
-      <!-- Ball Carrier Actions -->
-      <div id="carrier-actions" class="bar-group hidden">
-        <button class="action-btn shoot active" data-action="shoot">
-          <kbd>1</kbd> 🚀 SHOOT
-        </button>
-        <button class="action-btn pass" data-action="pass">
-          <kbd>2</kbd> 🎯 PASS
-        </button>
-        <button class="action-btn dribble" data-action="dribble">
-          <kbd>3</kbd> ⚡ DRIBBLE
-        </button>
-        <span class="hint-chip">Drag aim • Use ball pad for curl/loft</span>
-        <button id="btn-ready-carrier" class="ready-btn">READY! <kbd>Space</kbd></button>
-      </div>
-
-      <!-- Off-ball Outfield Movement -->
-      <div id="offball-actions" class="bar-group hidden">
-        <div class="role-pill">🏃 MOVE ONLY — Drag arrow to reposition</div>
-        <button id="btn-ready-offball" class="ready-btn">READY! <kbd>Space</kbd></button>
-      </div>
-
-      <!-- Push Phase Passive Indicator -->
-      <div id="push-indicator" class="bar-group hidden">
-        <div class="role-pill pushing">⚡ Executing simultaneous plays…</div>
-      </div>
-
-      <!-- Goalkeeper Real-Time Bar (Always active in PLAN & PUSH!) -->
-      <div id="gk-controls" class="bar-group hidden">
-        <div class="role-pill gk-pill">🧤 GOALKEEPER — LIVE RAIL</div>
-        <span class="hint-chip">W/S, A/D, Arrows or Drag • Space / R-Click Dive</span>
-        <div class="dive-meter">
-          <span class="dive-label">DIVE</span>
-          <div class="dive-track"><div id="dive-fill" class="dive-fill"></div></div>
+    <!-- Bottom-Center Pitch Status Pill -->
+    <div id="bottom-status-pill" class="bottom-status-pill phase-plan">
+      <span id="hud-team-badge" class="status-team-badge blue">MAVİ</span>
+      <div id="phase-banner" class="phase-banner phase-plan">
+        <div class="phase-row">
+          <span id="phase-text" class="phase-text">PLAN!</span>
+          <span id="phase-time" class="phase-time">6.0</span>
+        </div>
+        <div class="phase-bar-bg">
+          <div id="phase-bar-fill" class="phase-bar-fill"></div>
         </div>
       </div>
+      <div id="perf-badge" class="perf-chip">60 FPS • 0 ms</div>
+    </div>
+  </div>
+
+  <!-- ========== PORTRAIT ROTATE OVERLAY ========== -->
+  <div id="rotate-overlay" class="rotate-overlay hidden" translate="no">
+    <div class="rotate-card">
+      <div class="rotate-phone-icon" aria-hidden="true">
+        <span class="phone-glyph">📱</span>
+        <span class="rotate-arrow">↻</span>
+      </div>
+      <div class="rotate-title">Daha iyi oyun deneyimi için telefonunuzu yan çevirin</div>
+      <div class="rotate-sub">Yatay moda geçince oyun otomatik devam eder</div>
     </div>
   </div>
 

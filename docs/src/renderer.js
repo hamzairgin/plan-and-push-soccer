@@ -229,6 +229,9 @@ export class GameRenderer {
     this.baseCamPos = new THREE.Vector3(0, 26, 23);
     this.baseCamTarget = new THREE.Vector3(0, 0, 1.0);
     this.shakeAmount = 0;
+    this.isMatchMode = false;
+    this.rightGutterPx = 0;
+    this.bottomGutterPx = 0;
 
     // Diagonal cutaway clipping plane removes near-side (+Z) upper roof & upper stands
     // while keeping far-side stands (-Z), end stands, floodlights, and lower perimeter intact.
@@ -796,17 +799,45 @@ export class GameRenderer {
     this.pitchGroup.add(g);
   }
 
+  _applyViewOffset(w, h) {
+    if (this.isMatchMode && (this.rightGutterPx > 0 || this.bottomGutterPx > 0)) {
+      const offsetX = Math.round(this.rightGutterPx * 0.5);
+      const offsetY = Math.round(this.bottomGutterPx * 0.38);
+      this.camera.setViewOffset(w, h, offsetX, offsetY, w, h);
+    } else {
+      this.camera.clearViewOffset();
+    }
+  }
+
+  setLayoutInsets(inMatch, rightPx = 0, bottomPx = 0) {
+    this.isMatchMode = Boolean(inMatch);
+    this.rightGutterPx = this.isMatchMode ? Math.max(0, rightPx) : 0;
+    this.bottomGutterPx = this.isMatchMode ? Math.max(0, bottomPx) : 0;
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    this._applyViewOffset(w, h);
+    this.camera.updateProjectionMatrix();
+    if (this.lastPitchConfig) {
+      this._updateCameraFraming(this.lastPitchConfig);
+    }
+  }
+
   _updateCameraFraming(pitch) {
-    const aspect = Math.max(0.65, this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight));
+    const w = Math.max(1, this.canvas.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.canvas.clientHeight || window.innerHeight);
+    const aspect = Math.max(0.65, w / h);
     const vFov = (this.camera.fov * Math.PI) / 180;
     const hFov = 2 * Math.atan(Math.tan(vFov * 0.5) * aspect);
 
-    // Compute exact distance so both full goals (width) and pitch + bleachers (depth) fit cleanly
-    const halfSpanX = pitch.halfL + (pitch.goalDepth || 2.8) + 2.8;
-    const halfSpanZ = pitch.halfW + 4.8;
-    const distX = halfSpanX / Math.tan(hFov * 0.5);
-    const distZ = (halfSpanZ * 1.18) / Math.tan(vFov * 0.5);
-    const dist = Math.max(distX, distZ) * 1.02;
+    const availWFrac = this.isMatchMode ? Math.max(0.55, (w - this.rightGutterPx) / w) : 1.0;
+    const availHFrac = this.isMatchMode ? Math.max(0.58, (h - this.bottomGutterPx - 14) / h) : 1.0;
+
+    // Compute exact distance so both full goals (width) and pitch + sidelines (depth) fit inside the unobstructed play area
+    const halfSpanX = pitch.halfL + (pitch.goalDepth || 2.8) + 2.6;
+    const halfSpanZ = pitch.halfW + 4.4;
+    const distX = (halfSpanX / availWFrac) / Math.tan(hFov * 0.5);
+    const distZ = ((halfSpanZ * 1.18) / availHFrac) / Math.tan(vFov * 0.5);
+    const dist = Math.max(distX, distZ) * (this.isMatchMode ? 1.0 : 1.02);
 
     // Classic elevated 3/4 isometric broadcast angle (~47 deg elevation)
     const elev = 0.82;
@@ -819,10 +850,11 @@ export class GameRenderer {
   }
 
   handleResize() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
     this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / Math.max(1, h);
+    this.camera.aspect = w / h;
+    this._applyViewOffset(w, h);
     this.camera.updateProjectionMatrix();
     if (this.lastPitchConfig) {
       this._updateCameraFraming(this.lastPitchConfig);

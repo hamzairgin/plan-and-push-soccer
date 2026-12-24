@@ -28,6 +28,7 @@ export class InputController {
     this.canvas.addEventListener('pointerdown', this._onPointerDown);
     window.addEventListener('pointermove', this._onPointerMove);
     window.addEventListener('pointerup', this._onPointerUp);
+    window.addEventListener('pointercancel', this._onPointerUp);
     this.canvas.addEventListener('contextmenu', this._onContextMenu);
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
@@ -37,6 +38,7 @@ export class InputController {
     this.canvas.removeEventListener('pointerdown', this._onPointerDown);
     window.removeEventListener('pointermove', this._onPointerMove);
     window.removeEventListener('pointerup', this._onPointerUp);
+    window.removeEventListener('pointercancel', this._onPointerUp);
     this.canvas.removeEventListener('contextmenu', this._onContextMenu);
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
@@ -115,14 +117,16 @@ export class InputController {
       this.callbacks.onGkInput({ dive: true });
       return;
     }
-    if (e.button !== 0) return;
+    if (e.button !== 0 && e.pointerType !== 'touch') return;
+    e.preventDefault();
 
     const pt = this.renderer.screenToGround(e.clientX, e.clientY);
     if (!pt) return;
 
-    // Real-time Goalkeeper rail control via mouse drag (works in BOTH PLAN and PUSH!)
+    // Real-time Goalkeeper rail control via mouse/touch drag (works in BOTH PLAN and PUSH!)
     if (ctx.localPlayer.role === 'gk') {
       this.gkPointerActive = true;
+      this.canvas.setPointerCapture?.(e.pointerId);
       this.callbacks.onGkInput({ targetZ: pt.z });
       return;
     }
@@ -130,6 +134,7 @@ export class InputController {
     // Clean straight base vector aim drag (PLAN phase only)
     if (ctx.phase !== 'plan') return;
     this.isDragging = true;
+    this.canvas.setPointerCapture?.(e.pointerId);
     this.aimTarget = pt;
     this._rebuildPreview(ctx);
     this.callbacks.onPlanChange(this.previewPlan);

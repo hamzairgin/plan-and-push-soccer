@@ -50,11 +50,11 @@ function applyGraphicsMode(mode) {
   const menuBtn = $('btn-menu-gfx');
   const hudBtn = $('btn-hud-gfx');
   if (menuBtn) {
-    menuBtn.textContent = isLow ? '⚡ Graphics: LOW' : '⚡ Graphics: HIGH';
+    menuBtn.textContent = isLow ? '⚡ Grafik: DÜŞÜK' : '⚡ Grafik: YÜKSEK';
     menuBtn.classList.toggle('is-low', isLow);
   }
   if (hudBtn) {
-    hudBtn.textContent = isLow ? 'LOW' : 'HIGH';
+    hudBtn.textContent = isLow ? 'Grafik: Düşük' : 'Grafik: Yüksek';
     hudBtn.classList.toggle('is-low', isLow);
   }
 }
@@ -64,12 +64,89 @@ renderer.onStadiumStatus = (status) => {
   const el = $('stadium-status');
   if (!el) return;
   if (status === 'loading') {
-    el.textContent = 'Loading 3D Stadium…';
+    el.textContent = '3D Stadyum yükleniyor…';
     el.classList.remove('hidden');
   } else {
     el.classList.add('hidden');
   }
 };
+
+// ==================== MOBILE ORIENTATION LOCK & LAYOUT INSETS ====================
+function isTouchOrMobile() {
+  return (
+    window.matchMedia?.('(pointer: coarse)').matches ||
+    (navigator.maxTouchPoints && navigator.maxTouchPoints > 0) ||
+    Math.min(window.innerWidth, window.innerHeight) <= 600
+  );
+}
+
+function updateOrientationOverlay() {
+  const overlay = $('rotate-overlay');
+  if (!overlay) return;
+  const isPortrait = window.innerHeight > window.innerWidth;
+  overlay.classList.toggle('hidden', !(isPortrait && isTouchOrMobile()));
+}
+
+function tryLockMobileLandscape() {
+  if (!isTouchOrMobile()) return;
+  try {
+    if (screen.orientation && typeof screen.orientation.lock === 'function') {
+      const p = screen.orientation.lock('landscape');
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
+  } catch {}
+}
+
+function syncRendererLayout() {
+  if (state.screen === 'match') {
+    const dock = $('hud-right-dock');
+    const pill = $('bottom-status-pill');
+    const dockW = dock ? Math.ceil(dock.getBoundingClientRect().width) + 18 : 190;
+    const pillH = pill ? Math.ceil(pill.getBoundingClientRect().height) + 14 : 52;
+    renderer.setLayoutInsets(true, dockW, pillH);
+  } else {
+    renderer.setLayoutInsets(false, 0, 0);
+  }
+}
+
+window.addEventListener('resize', () => {
+  updateOrientationOverlay();
+  syncRendererLayout();
+});
+window.addEventListener('orientationchange', () => {
+  setTimeout(() => {
+    updateOrientationOverlay();
+    renderer.handleResize();
+    syncRendererLayout();
+  }, 120);
+});
+screen.orientation?.addEventListener?.('change', () => {
+  updateOrientationOverlay();
+  syncRendererLayout();
+});
+updateOrientationOverlay();
+
+// ==================== COLLAPSIBLE SETTINGS DRAWER ====================
+const settingsWrapper = $('settings-wrapper');
+const settingsToggle = $('btn-settings-toggle');
+function setSettingsOpen(open) {
+  if (!settingsWrapper || !settingsToggle) return;
+  settingsWrapper.classList.toggle('open', open);
+  settingsToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  const drawer = $('settings-drawer');
+  if (drawer) drawer.setAttribute('aria-hidden', open ? 'false' : 'true');
+}
+settingsToggle?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  audio.playButton();
+  setSettingsOpen(!settingsWrapper.classList.contains('open'));
+});
+settingsWrapper?.addEventListener('pointerdown', (e) => e.stopPropagation());
+document.addEventListener('pointerdown', (e) => {
+  if (settingsWrapper && settingsWrapper.classList.contains('open') && !settingsWrapper.contains(e.target)) {
+    setSettingsOpen(false);
+  }
+});
 
 // ==================== INTERACTIVE BALL STRIKE POINT WIDGET ====================
 function drawStrikeBallCanvas() {
@@ -157,13 +234,13 @@ function updateStrikeWidgetUI(hitX, hitY) {
 
   const parts = [];
   if (Math.abs(hitX) < 0.14 && Math.abs(hitY) < 0.14) {
-    label.textContent = 'Center • Straight';
+    label.textContent = 'Merkez • Düz';
     return;
   }
-  if (hitX > 0.14) parts.push('Left Curl');
-  else if (hitX < -0.14) parts.push('Right Curl');
-  if (hitY < -0.14) parts.push('Chip / Loft');
-  else if (hitY > 0.14) parts.push('Driven Low');
+  if (hitX > 0.14) parts.push('Sol Falso');
+  else if (hitX < -0.14) parts.push('Sağ Falso');
+  if (hitY < -0.14) parts.push('Aşırtma');
+  else if (hitY > 0.14) parts.push('Sert Alçak');
   label.textContent = parts.join(' • ');
 }
 
@@ -185,9 +262,13 @@ strikePad.addEventListener('pointerdown', (e) => {
 });
 window.addEventListener('pointermove', (e) => {
   if (!strikeDragging) return;
+  e.preventDefault();
   updateStrikeFromPointer(e.clientX, e.clientY);
 });
 window.addEventListener('pointerup', () => {
+  strikeDragging = false;
+});
+window.addEventListener('pointercancel', () => {
   strikeDragging = false;
 });
 strikePad.addEventListener('dblclick', () => {
@@ -212,9 +293,13 @@ function showScreen(name) {
   $('lobby-screen').classList.toggle('hidden', name !== 'lobby');
   $('match-hud').classList.toggle('hidden', name !== 'match');
   if (name !== 'match') {
+    setSettingsOpen(false);
     $('end-screen').classList.add('hidden');
     $('goal-splash').classList.add('hidden');
     $('strike-widget').classList.add('hidden');
+    renderer.setLayoutInsets(false, 0, 0);
+  } else {
+    requestAnimationFrame(() => syncRendererLayout());
   }
 }
 
@@ -359,6 +444,7 @@ const net = new PeerMultiplayer({
       }
       input.resetTurn();
       updateStrikeWidgetUI(0, 0);
+      tryLockMobileLandscape();
       showScreen('match');
       audio.playWhistle();
     } else if (msg.type === 'turn_start') {
@@ -521,7 +607,8 @@ function processEvents(events, pitch) {
       renderer.spawnGoalConfetti(pitch, ev.team);
       renderer.addShake(0.65);
       $('goal-splash-text').textContent = 'GOAL!';
-      $('goal-splash-sub').textContent = `${ev.team.toUpperCase()} SCORES!`;
+      const scorerLabel = ev.team === 'red' ? 'KIRMIZI' : 'MAVİ';
+      $('goal-splash-sub').textContent = `${scorerLabel} GOL ATTI!`;
       $('goal-splash').classList.remove('hidden');
     }
   }
@@ -532,8 +619,12 @@ function updateHud(snap) {
   $('score-blue').textContent = snap.score.blue;
   $('score-red').textContent = snap.score.red;
   $('hud-mode-badge').textContent = `${snap.teamSize}v${snap.teamSize}`;
-  $('hud-turn').textContent = `Turn ${snap.turnNumber}`;
+  $('hud-turn').textContent = `Tur ${snap.turnNumber}`;
 
+  const pill = $('bottom-status-pill');
+  if (pill) {
+    pill.className = `bottom-status-pill phase-${snap.phase}`;
+  }
   const banner = $('phase-banner');
   banner.className = `phase-banner phase-${snap.phase}`;
   const phaseLabel =
@@ -542,8 +633,8 @@ function updateHud(snap) {
       : snap.phase === 'push'
         ? 'PUSH!'
         : snap.phase === 'goal'
-          ? 'GOAL!'
-          : 'FINAL!';
+          ? 'GOL!'
+          : 'SONUÇ!';
   $('phase-text').textContent = phaseLabel;
   $('phase-time').textContent = snap.phase === 'match_end' ? 'GG!' : snap.phaseTimer.toFixed(1);
   const pct = snap.phaseDuration > 0 ? Math.max(0, Math.min(100, (snap.phaseTimer / snap.phaseDuration) * 100)) : 0;
@@ -562,8 +653,15 @@ function updateHud(snap) {
     }
   }
 
-  // Bottom control bar & interactive Ball Strike Point widget
+  // Right dock control bar & interactive Ball Strike Point widget
   const me = snap.players.find((p) => p.id === state.localPlayerId) || null;
+  const teamBadge = $('hud-team-badge');
+  if (teamBadge && me) {
+    const isRed = me.team === 'red';
+    teamBadge.textContent = isRed ? 'KIRMIZI' : 'MAVİ';
+    teamBadge.classList.toggle('red', isRed);
+    teamBadge.classList.toggle('blue', !isRed);
+  }
   const isGk = me && me.role === 'gk';
   const isCarrier = me && snap.ball.ownerId === me.id;
   const showStrikeWidget = Boolean(
@@ -589,8 +687,8 @@ function updateHud(snap) {
     const btnO = $('btn-ready-offball');
     btnC.classList.toggle('is-ready', Boolean(me.ready));
     btnO.classList.toggle('is-ready', Boolean(me.ready));
-    btnC.innerHTML = me.ready ? 'READY ✓' : 'READY! <kbd>Space</kbd>';
-    btnO.innerHTML = me.ready ? 'READY ✓' : 'READY! <kbd>Space</kbd>';
+    btnC.innerHTML = me.ready ? 'HAZIR ✓' : 'HAZIR! <kbd>Space</kbd>';
+    btnO.innerHTML = me.ready ? 'HAZIR ✓' : 'HAZIR! <kbd>Space</kbd>';
   }
 
   // Victory overlay
@@ -753,14 +851,21 @@ document.querySelectorAll('.action-btn').forEach((btn) => {
 
 $('btn-ready-carrier').addEventListener('click', () => input.callbacks.onReadyToggle());
 $('btn-ready-offball').addEventListener('click', () => input.callbacks.onReadyToggle());
+$('btn-gk-dive')?.addEventListener('click', () => {
+  audio.playButton();
+  input.callbacks.onGkInput({ dive: true });
+});
 
 $('btn-mute').addEventListener('click', () => {
   const muted = audio.toggleMute();
-  $('btn-mute').textContent = muted ? '🔇' : '🔊';
+  const btn = $('btn-mute');
+  btn.textContent = muted ? '🔇 Sessiz' : '🔊 Ses';
+  btn.classList.toggle('is-muted', muted);
 });
 
 $('btn-exit-match').addEventListener('click', () => {
   audio.playButton();
+  setSettingsOpen(false);
   if (state.mode === 'online') {
     net.leaveRoom();
   }
@@ -802,6 +907,7 @@ function startTrainingMatch() {
   state.lastShownEnd = false;
   input.resetTurn();
   updateStrikeWidgetUI(0, 0);
+  tryLockMobileLandscape();
   showScreen('match');
 }
 
@@ -822,11 +928,8 @@ function loop(now) {
     state.fpsAccum = 0;
     const perfEl = $('perf-badge');
     if (perfEl && state.screen === 'match') {
-      if (state.mode === 'online' && state.pingMs !== null) {
-        perfEl.textContent = `${state.currentFps} FPS • ${state.pingMs} ms`;
-      } else {
-        perfEl.textContent = `${state.currentFps} FPS`;
-      }
+      const ms = state.mode === 'online' && state.pingMs !== null ? state.pingMs : 0;
+      perfEl.textContent = `${state.currentFps} FPS • ${ms} ms`;
     }
   }
 
