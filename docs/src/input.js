@@ -1,5 +1,5 @@
-// Overhead 3D trajectory drawing (subtle curve clamping) & real-time Goalkeeper rail controls
-import { clamp, fitSubtleCurveFromStroke } from './math.js';
+// Overhead 3D straight base-vector aim + Ball Strike Point (hitX, hitY) & live Goalkeeper rail controls
+import { buildPlanFromAim, clampStrikePoint } from './math.js';
 
 export class InputController {
   constructor(canvas, renderer, callbacks) {
@@ -8,9 +8,10 @@ export class InputController {
     this.callbacks = callbacks; // { getContext, onPlanChange, onReadyToggle, onGkInput, onActionChange }
 
     this.selectedAction = 'shoot';
+    this.hitX = 0;
+    this.hitY = 0;
     this.isDragging = false;
-    this.strokePoints = [];
-    this.extraBend = 0;
+    this.aimTarget = null;
     this.previewPlan = null;
 
     this.keys = new Set();
@@ -20,7 +21,6 @@ export class InputController {
     this._onPointerDown = this._handlePointerDown.bind(this);
     this._onPointerMove = this._handlePointerMove.bind(this);
     this._onPointerUp = this._handlePointerUp.bind(this);
-    this._onWheel = this._handleWheel.bind(this);
     this._onKeyDown = this._handleKeyDown.bind(this);
     this._onKeyUp = this._handleKeyUp.bind(this);
     this._onContextMenu = (e) => e.preventDefault();
@@ -28,7 +28,6 @@ export class InputController {
     this.canvas.addEventListener('pointerdown', this._onPointerDown);
     window.addEventListener('pointermove', this._onPointerMove);
     window.addEventListener('pointerup', this._onPointerUp);
-    this.canvas.addEventListener('wheel', this._onWheel, { passive: false });
     this.canvas.addEventListener('contextmenu', this._onContextMenu);
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
@@ -38,7 +37,6 @@ export class InputController {
     this.canvas.removeEventListener('pointerdown', this._onPointerDown);
     window.removeEventListener('pointermove', this._onPointerMove);
     window.removeEventListener('pointerup', this._onPointerUp);
-    this.canvas.removeEventListener('wheel', this._onWheel);
     this.canvas.removeEventListener('contextmenu', this._onContextMenu);
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
@@ -46,9 +44,27 @@ export class InputController {
 
   resetTurn() {
     this.isDragging = false;
-    this.strokePoints = [];
-    this.extraBend = 0;
+    this.aimTarget = null;
     this.previewPlan = null;
+    this.hitX = 0;
+    this.hitY = 0;
+  }
+
+  setStrikePoint(rawX, rawY) {
+    const sp = clampStrikePoint(rawX, rawY);
+    this.hitX = sp.hitX;
+    this.hitY = sp.hitY;
+    const ctx = this.callbacks.getContext();
+    if (ctx && ctx.phase === 'plan' && ctx.localPlayer && ctx.localPlayer.role === 'outfield' && ctx.isCarrier) {
+      if (!this.aimTarget && ctx.localPlayer.plan) {
+        this.aimTarget = { x: ctx.localPlayer.plan.p2.x, z: ctx.localPlayer.plan.p2.z };
+      }
+      if (this.aimTarget) {
+        this._rebuildPreview(ctx);
+        this.callbacks.onPlanChange(this.previewPlan);
+      }
+    }
+    return sp;
   }
 
   setAction(action) {
@@ -56,39 +72,15 @@ export class InputController {
     this.selectedAction = action;
     const ctx = this.callbacks.getContext();
     if (ctx && ctx.phase === 'plan' && ctx.localPlayer && ctx.localPlayer.role === 'outfield' && ctx.isCarrier) {
-      if (this.strokePoints.length > 0) {
+      if (!this.aimTarget && ctx.localPlayer.plan) {
+        this.aimTarget = { x: ctx.localPlayer.plan.p2.x, z: ctx.localPlayer.plan.p2.z };
+      }
+      if (this.aimTarget) {
         this._rebuildPreview(ctx);
         this.callbacks.onPlanChange(this.previewPlan);
-      } else if (ctx.localPlayer.plan) {
-        const rebuilt = fitSubtleCurveFromStroke(
-          { x: ctx.localPlayer.x, z: ctx.localPlayer.z },
-          [ctx.localPlayer.plan.p1, ctx.localPlayer.plan.p2],
-          action,
-          ctx.pitch,
-          this.extraBend
-        );
-        this.previewPlan = rebuilt;
-        this.callbacks.onPlanChange(rebuilt);
       }
     }
     this.callbacks.onActionChange?.(action);
-  }
-
-  nudgeBend(delta) {
-    this.extraBend = clamp(this.extraBend + delta, -1, 1);
-    const ctx = this.callbacks.getContext();
-    if (!ctx || ctx.phase !== 'plan' || !ctx.localPlayer || ctx.localPlayer.role !== 'outfield') return;
-    if (this.strokePoints.length > 0) {
-      this._rebuildPreview(ctx);
-      if (!this.isDragging) {
-        this.callbacks.onPlanChange(this.previewPlan);
-      }
-    } else if (ctx.localPlayer.plan) {
-      const p = ctx.localPlayer.plan;
-      this.strokePoints = [p.p0, p.p1, p.p2];
-      this._rebuildPreview(ctx);
-      this.callbacks.onPlanChange(this.previewPlan);
-    }
   }
 
   _getEffectiveAction(ctx) {
@@ -98,17 +90,19 @@ export class InputController {
 
   _rebuildPreview(ctx) {
     const p = ctx.localPlayer;
-    if (!p || this.strokePoints.length === 0) {
+    if (!p || !this.aimTarget) {
       this.previewPlan = null;
       return;
     }
     const action = this._getEffectiveAction(ctx);
-    this.previewPlan = fitSubtleCurveFromStroke(
+    const isBallStrike = action === 'shoot' || action === 'pass';
+    this.previewPlan = buildPlanFromAim(
       { x: p.x, z: p.z },
-      this.strokePoints,
+      this.aimTarget,
       action,
       ctx.pitch,
-      this.extraBend
+      isBallStrike ? this.hitX : 0,
+      isBallStrike ? this.hitY : 0
     );
   }
 
@@ -133,11 +127,10 @@ export class InputController {
       return;
     }
 
-    // Outfield planning drag (PLAN phase only)
+    // Clean straight base vector aim drag (PLAN phase only)
     if (ctx.phase !== 'plan') return;
     this.isDragging = true;
-    this.extraBend = 0;
-    this.strokePoints = [{ x: ctx.localPlayer.x, z: ctx.localPlayer.z }, pt];
+    this.aimTarget = pt;
     this._rebuildPreview(ctx);
     this.callbacks.onPlanChange(this.previewPlan);
   }
@@ -155,14 +148,9 @@ export class InputController {
     }
 
     if (!this.isDragging || ctx.phase !== 'plan') return;
-    const prev = this.strokePoints[this.strokePoints.length - 1];
-    if (!prev || Math.hypot(pt.x - prev.x, pt.z - prev.z) > 0.18) {
-      this.strokePoints.push(pt);
-      if (this.strokePoints.length > 72) {
-        this.strokePoints.splice(1, 1);
-      }
-      this._rebuildPreview(ctx);
-    }
+    this.aimTarget = pt;
+    this._rebuildPreview(ctx);
+    this.callbacks.onPlanChange(this.previewPlan);
   }
 
   _handlePointerUp() {
@@ -175,16 +163,6 @@ export class InputController {
     if (ctx && ctx.phase === 'plan' && this.previewPlan) {
       this.callbacks.onPlanChange(this.previewPlan);
     }
-  }
-
-  _handleWheel(e) {
-    const ctx = this.callbacks.getContext();
-    if (!ctx || !ctx.active || ctx.phase !== 'plan' || !ctx.localPlayer || ctx.localPlayer.role !== 'outfield') {
-      return;
-    }
-    e.preventDefault();
-    const delta = e.deltaY > 0 ? -0.22 : 0.22;
-    this.nudgeBend(delta);
   }
 
   _handleKeyDown(e) {
@@ -209,8 +187,6 @@ export class InputController {
     if (code === 'Digit1' && ctx.isCarrier) this.setAction('shoot');
     else if (code === 'Digit2' && ctx.isCarrier) this.setAction('pass');
     else if (code === 'Digit3' && ctx.isCarrier) this.setAction('dribble');
-    else if (code === 'KeyQ') this.nudgeBend(0.28);
-    else if (code === 'KeyE') this.nudgeBend(-0.28);
     else if (code === 'Space' && ctx.phase === 'plan') {
       e.preventDefault();
       this.callbacks.onReadyToggle();

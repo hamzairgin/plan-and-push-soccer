@@ -1,10 +1,12 @@
-// Main application controller wiring menus, Training Mode, PeerJS P2P Multiplayer, renderer, input & audio
+// Main application controller wiring menus, Training Mode, Dual-Channel PeerJS 60 FPS Multiplayer,
+// interactive Ball Strike Point widget, Graphics toggle (High/Low), and FPS & Ping telemetry.
 import { PHYSICS, PITCH_CONFIGS } from './constants.js';
 import { MatchSimulation } from './simulation.js';
 import { GameRenderer } from './renderer.js';
 import { InputController } from './input.js';
 import { ArcadeAudio } from './audio.js';
 import { PeerMultiplayer } from './network.js';
+import { buildPlanFromAim } from './math.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -19,14 +21,44 @@ const state = {
   selectedSize: 3,
   trainTeam: 'blue',
   trainRole: 'outfield',
-  sim: null,
-  netSnapshot: null,
+  sim: null, // Used for BOTH Training AND Online local 60 FPS simulation (Host or Replica Guest!)
   localPlayerId: null,
   lobby: null,
   myClientId: null,
+  pingMs: null,
   lastCountdownInt: null,
   lastShownEnd: false,
+  fpsFrames: 0,
+  fpsAccum: 0,
+  currentFps: 60,
 };
+
+// Persist Graphics quality preference (High / Low)
+const savedGfx = (() => {
+  try {
+    return localStorage.getItem('ppsoccer_gfx') === 'low' ? 'low' : 'high';
+  } catch {
+    return 'high';
+  }
+})();
+function applyGraphicsMode(mode) {
+  const actual = renderer.setGraphicsMode(mode);
+  try {
+    localStorage.setItem('ppsoccer_gfx', actual);
+  } catch {}
+  const isLow = actual === 'low';
+  const menuBtn = $('btn-menu-gfx');
+  const hudBtn = $('btn-hud-gfx');
+  if (menuBtn) {
+    menuBtn.textContent = isLow ? '⚡ Graphics: LOW' : '⚡ Graphics: HIGH';
+    menuBtn.classList.toggle('is-low', isLow);
+  }
+  if (hudBtn) {
+    hudBtn.textContent = isLow ? 'LOW' : 'HIGH';
+    hudBtn.classList.toggle('is-low', isLow);
+  }
+}
+applyGraphicsMode(savedGfx);
 
 renderer.onStadiumStatus = (status) => {
   const el = $('stadium-status');
@@ -38,6 +70,136 @@ renderer.onStadiumStatus = (status) => {
     el.classList.add('hidden');
   }
 };
+
+// ==================== INTERACTIVE BALL STRIKE POINT WIDGET ====================
+function drawStrikeBallCanvas() {
+  const c = $('strike-ball-canvas');
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  const w = c.width;
+  const h = c.height;
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const r = w * 0.5;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.clip();
+
+  // Base white shaded 3D sphere
+  const baseGrad = ctx.createRadialGradient(cx * 0.72, cy * 0.62, r * 0.08, cx, cy, r * 1.05);
+  baseGrad.addColorStop(0.0, '#ffffff');
+  baseGrad.addColorStop(0.55, '#eef2f6');
+  baseGrad.addColorStop(0.88, '#c0cad6');
+  baseGrad.addColorStop(1.0, '#8a97a8');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Classic crisp pentagon patches
+  const drawPent = (px, py, pr, rot = -Math.PI / 2) => {
+    ctx.beginPath();
+    for (let i = 0; i < 5; i++) {
+      const a = rot + (i * Math.PI * 2) / 5;
+      const vx = px + Math.cos(a) * pr;
+      const vy = py + Math.sin(a) * pr;
+      if (i === 0) ctx.moveTo(vx, vy);
+      else ctx.lineTo(vx, vy);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#18202c';
+    ctx.fill();
+  };
+
+  // Seam lines radiating from center pentagon
+  ctx.strokeStyle = 'rgba(30,40,56,0.38)';
+  ctx.lineWidth = 2.2;
+  const centerR = 20;
+  for (let i = 0; i < 5; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI * 2) / 5;
+    const x1 = cx + Math.cos(a) * centerR;
+    const y1 = cy + Math.sin(a) * centerR;
+    const x2 = cx + Math.cos(a) * (r + 12);
+    const y2 = cy + Math.sin(a) * (r + 12);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    // Outer pentagon sitting on each seam edge
+    const ox = cx + Math.cos(a) * (r * 0.92);
+    const oy = cy + Math.sin(a) * (r * 0.92);
+    drawPent(ox, oy, 20, a + Math.PI);
+  }
+  drawPent(cx, cy, centerR);
+
+  // Glossy specular highlight on upper-left
+  const spec = ctx.createRadialGradient(cx * 0.65, cy * 0.5, 2, cx * 0.65, cy * 0.5, r * 0.5);
+  spec.addColorStop(0, 'rgba(255,255,255,0.52)');
+  spec.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = spec;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.restore();
+}
+drawStrikeBallCanvas();
+
+function updateStrikeWidgetUI(hitX, hitY) {
+  const reticle = $('strike-reticle');
+  const label = $('strike-label');
+  if (!reticle || !label) return;
+  // Map hitX [-1,1] -> left [12%, 88%], hitY [-1,1] (bottom=-1, top=+1) -> top [88%, 12%]
+  const leftPct = 50 + hitX * 36;
+  const topPct = 50 - hitY * 36;
+  reticle.style.left = `${leftPct}%`;
+  reticle.style.top = `${topPct}%`;
+
+  const parts = [];
+  if (Math.abs(hitX) < 0.14 && Math.abs(hitY) < 0.14) {
+    label.textContent = 'Center • Straight';
+    return;
+  }
+  if (hitX > 0.14) parts.push('Left Curl');
+  else if (hitX < -0.14) parts.push('Right Curl');
+  if (hitY < -0.14) parts.push('Chip / Loft');
+  else if (hitY > 0.14) parts.push('Driven Low');
+  label.textContent = parts.join(' • ');
+}
+
+let strikeDragging = false;
+const strikePad = $('strike-pad');
+function updateStrikeFromPointer(clientX, clientY) {
+  const rect = strikePad.getBoundingClientRect();
+  const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+  const ny = -(((clientY - rect.top) / rect.height) * 2 - 1); // bottom = -1, top = +1
+  const sp = input.setStrikePoint(nx, ny);
+  updateStrikeWidgetUI(sp.hitX, sp.hitY);
+}
+strikePad.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  strikeDragging = true;
+  strikePad.setPointerCapture?.(e.pointerId);
+  updateStrikeFromPointer(e.clientX, e.clientY);
+});
+window.addEventListener('pointermove', (e) => {
+  if (!strikeDragging) return;
+  updateStrikeFromPointer(e.clientX, e.clientY);
+});
+window.addEventListener('pointerup', () => {
+  strikeDragging = false;
+});
+strikePad.addEventListener('dblclick', () => {
+  audio.playButton();
+  const sp = input.setStrikePoint(0, 0);
+  updateStrikeWidgetUI(sp.hitX, sp.hitY);
+});
+$('btn-strike-center').addEventListener('click', () => {
+  audio.playButton();
+  const sp = input.setStrikePoint(0, 0);
+  updateStrikeWidgetUI(sp.hitX, sp.hitY);
+});
 
 // Keep a live diorama simulation running softly behind the main menu
 let menuPreviewSim = new MatchSimulation({ teamSize: state.selectedSize, humanTeam: 'blue', humanRole: 'outfield' });
@@ -52,6 +214,7 @@ function showScreen(name) {
   if (name !== 'match') {
     $('end-screen').classList.add('hidden');
     $('goal-splash').classList.add('hidden');
+    $('strike-widget').classList.add('hidden');
   }
 }
 
@@ -71,16 +234,6 @@ function syncSizePills(size) {
   }
 }
 
-function getActiveSnapshot() {
-  if (state.screen !== 'match') {
-    return buildSimSnapshot(menuPreviewSim);
-  }
-  if (state.mode === 'online') {
-    return state.netSnapshot;
-  }
-  return state.sim ? buildSimSnapshot(state.sim) : null;
-}
-
 function buildSimSnapshot(sim) {
   return {
     teamSize: sim.teamSize,
@@ -95,6 +248,13 @@ function buildSimSnapshot(sim) {
     players: sim.players,
     ball: sim.ball,
   };
+}
+
+function getActiveSnapshot() {
+  if (state.screen !== 'match') {
+    return buildSimSnapshot(menuPreviewSim);
+  }
+  return state.sim ? buildSimSnapshot(state.sim) : null;
 }
 
 // ==================== INPUT CONTROLLER ====================
@@ -112,33 +272,31 @@ const input = new InputController(canvas, renderer, {
     };
   },
   onPlanChange(plan) {
-    if (state.screen !== 'match') return;
+    if (state.screen !== 'match' || !state.sim) return;
+    state.sim.setPlayerPlan(state.localPlayerId, plan);
     if (state.mode === 'online') {
       net.submitPlan(plan);
-    } else if (state.sim) {
-      state.sim.setPlayerPlan(state.localPlayerId, plan);
     }
   },
   onReadyToggle() {
-    if (state.screen !== 'match') return;
-    const snap = getActiveSnapshot();
-    if (!snap || snap.phase !== 'plan') return;
-    const me = snap.players.find((p) => p.id === state.localPlayerId);
-    if (!me || me.role !== 'outfield') return;
+    if (state.screen !== 'match' || !state.sim) return;
+    const me = state.sim.getPlayer(state.localPlayerId);
+    if (!me || me.role !== 'outfield' || state.sim.phase !== 'plan') return;
     const nextReady = !me.ready;
     audio.playButton();
     if (state.mode === 'online') {
+      me.ready = nextReady;
       net.setReady(nextReady);
-    } else if (state.sim) {
+    } else {
       state.sim.setPlayerReady(state.localPlayerId, nextReady);
     }
   },
   onGkInput(gkInput) {
-    if (state.screen !== 'match') return;
+    if (state.screen !== 'match' || !state.sim) return;
+    // Always apply locally immediately for ZERO-LAG client-side GK prediction!
+    state.sim.setGoalkeeperInput(state.localPlayerId, gkInput);
     if (state.mode === 'online') {
       net.sendGkInput(gkInput);
-    } else if (state.sim) {
-      state.sim.setGoalkeeperInput(state.localPlayerId, gkInput);
     }
   },
   onActionChange(action) {
@@ -148,7 +306,7 @@ const input = new InputController(canvas, renderer, {
   },
 });
 
-// ==================== PEERJS WEBRTC MULTIPLAYER ====================
+// ==================== DUAL-CHANNEL PEERJS WEBRTC MULTIPLAYER ====================
 const net = new PeerMultiplayer({
   onStatus(text) {
     const el = $('p2p-status');
@@ -158,6 +316,9 @@ const net = new PeerMultiplayer({
     } else {
       el.classList.add('hidden');
     }
+  },
+  onPing(ms) {
+    state.pingMs = ms;
   },
   onMessage(msg) {
     if (msg.type === 'room_joined') {
@@ -172,23 +333,83 @@ const net = new PeerMultiplayer({
       renderLobby();
     } else if (msg.type === 'room_left') {
       state.lobby = null;
-      state.netSnapshot = null;
+      state.sim = null;
+      state.pingMs = null;
       if (state.screen === 'lobby' || state.screen === 'match') {
         showScreen('online');
       }
     } else if (msg.type === 'match_started') {
       state.mode = 'online';
       state.localPlayerId = msg.playerId;
-      state.netSnapshot = null;
       state.lastCountdownInt = null;
       state.lastShownEnd = false;
+      state.pingMs = msg.isHost ? 0 : state.pingMs;
+
+      if (msg.isHost) {
+        // Host renders its authoritative simulation directly at 60 FPS!
+        state.sim = net.hostSim;
+      } else {
+        // Guest creates a local replica MatchSimulation to run 60 FPS deterministic PUSH! + zero-lag GK!
+        state.sim = new MatchSimulation({
+          teamSize: msg.teamSize,
+          slotAssignments: msg.slots,
+          isClientReplica: true,
+        });
+        if (msg.sync) state.sim.applyPhaseSync(msg.sync);
+      }
       input.resetTurn();
+      updateStrikeWidgetUI(0, 0);
       showScreen('match');
       audio.playWhistle();
-    } else if (msg.type === 'match_snapshot') {
-      state.netSnapshot = msg.snapshot;
-      if (msg.snapshot.events && msg.snapshot.events.length > 0) {
-        processEvents(msg.snapshot.events, msg.snapshot.pitch);
+    } else if (msg.type === 'turn_start') {
+      // Guest launches deterministic PUSH! locally at 60 FPS!
+      if (state.sim && !net.isHost) {
+        state.sim.applyTurnStartPacket(msg.pkt);
+        state.sim.consumeEvents();
+        input.resetTurn();
+        updateStrikeWidgetUI(0, 0);
+        if (msg.events) processEvents(msg.events, state.sim.pitch);
+      }
+    } else if (msg.type === 'phase_sync') {
+      if (state.sim && !net.isHost) {
+        const prevPhase = state.sim.phase;
+        state.sim.applyPhaseSync(msg.sync);
+        if (msg.sync.phase === 'plan' && prevPhase !== 'plan') {
+          input.resetTurn();
+          updateStrikeWidgetUI(0, 0);
+          state.lastCountdownInt = null;
+        }
+        if (msg.sync.events) processEvents(msg.sync.events, state.sim.pitch);
+      }
+    } else if (msg.type === 'corr') {
+      if (state.sim && !net.isHost) {
+        state.sim.applyFastCorrection(msg.c, state.localPlayerId);
+      }
+    } else if (msg.type === 'ev' || msg.type === 'host_events') {
+      if (state.sim && msg.events) {
+        processEvents(msg.events, state.sim.pitch);
+      }
+    } else if (msg.type === 'teammate_plan') {
+      if (state.sim && state.sim.phase === 'plan' && msg.id !== state.localPlayerId) {
+        const p = state.sim.getPlayer(msg.id);
+        if (p) {
+          p.plan = msg.p
+            ? buildPlanFromAim({ x: p.x, z: p.z }, { x: msg.p[1], z: msg.p[2] }, msg.p[0], state.sim.pitch, msg.p[3], msg.p[4])
+            : null;
+        }
+      }
+    } else if (msg.type === 'team_plans_batch') {
+      if (state.sim && state.sim.phase === 'plan' && Array.isArray(msg.list)) {
+        for (const row of msg.list) {
+          const p = state.sim.getPlayer(row[0]);
+          if (!p || p.id === state.localPlayerId) continue;
+          p.plan = buildPlanFromAim({ x: p.x, z: p.z }, { x: row[2], z: row[3] }, row[1], state.sim.pitch, row[4], row[5]);
+        }
+      }
+    } else if (msg.type === 'player_ready') {
+      if (state.sim) {
+        const p = state.sim.getPlayer(msg.id);
+        if (p) p.ready = Boolean(msg.r);
       }
     } else if (msg.type === 'error') {
       showOnlineError(msg.message);
@@ -267,9 +488,11 @@ function processEvents(events, pitch) {
   for (const ev of events) {
     if (ev.type === 'phase_push') {
       input.resetTurn();
+      updateStrikeWidgetUI(0, 0);
       audio.playWhistle();
     } else if (ev.type === 'phase_plan') {
       input.resetTurn();
+      updateStrikeWidgetUI(0, 0);
       state.lastCountdownInt = null;
     } else if (ev.type === 'kick') {
       audio.playKick(ev.power || 0.7);
@@ -339,11 +562,18 @@ function updateHud(snap) {
     }
   }
 
-  // Bottom control bar according to role & phase
+  // Bottom control bar & interactive Ball Strike Point widget
   const me = snap.players.find((p) => p.id === state.localPlayerId) || null;
   const isGk = me && me.role === 'gk';
   const isCarrier = me && snap.ball.ownerId === me.id;
+  const showStrikeWidget = Boolean(
+    snap.phase === 'plan' &&
+      !isGk &&
+      isCarrier &&
+      (input.selectedAction === 'shoot' || input.selectedAction === 'pass')
+  );
 
+  $('strike-widget').classList.toggle('hidden', !showStrikeWidget);
   $('gk-controls').classList.toggle('hidden', !isGk);
   $('carrier-actions').classList.toggle('hidden', Boolean(isGk || snap.phase !== 'plan' || !isCarrier));
   $('offball-actions').classList.toggle('hidden', Boolean(isGk || snap.phase !== 'plan' || isCarrier));
@@ -403,10 +633,19 @@ $('lobby-fill-bots').addEventListener('change', (e) => {
   net.setLobbyConfig({ fillBots: e.target.checked });
 });
 
+$('btn-menu-gfx').addEventListener('click', () => {
+  audio.unlock();
+  audio.playButton();
+  applyGraphicsMode(renderer.graphicsMode === 'high' ? 'low' : 'high');
+});
+$('btn-hud-gfx').addEventListener('click', () => {
+  audio.playButton();
+  applyGraphicsMode(renderer.graphicsMode === 'high' ? 'low' : 'high');
+});
+
 $('btn-copy-invite').addEventListener('click', async () => {
   if (!state.lobby) return;
   audio.playButton();
-  // Exact GitHub Pages subpath-safe invite URL
   const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${state.lobby.code}`;
   try {
     await navigator.clipboard.writeText(inviteUrl);
@@ -526,8 +765,9 @@ $('btn-exit-match').addEventListener('click', () => {
     net.leaveRoom();
   }
   state.sim = null;
-  state.netSnapshot = null;
+  state.pingMs = null;
   input.resetTurn();
+  updateStrikeWidgetUI(0, 0);
   showScreen('menu');
 });
 
@@ -545,12 +785,13 @@ $('btn-end-menu').addEventListener('click', () => {
   audio.playButton();
   if (state.mode === 'online') net.leaveRoom();
   state.sim = null;
-  state.netSnapshot = null;
+  state.pingMs = null;
   showScreen('menu');
 });
 
 function startTrainingMatch() {
   state.mode = 'training';
+  state.pingMs = null;
   state.sim = new MatchSimulation({
     teamSize: state.selectedSize,
     humanTeam: state.trainTeam,
@@ -560,23 +801,49 @@ function startTrainingMatch() {
   state.lastCountdownInt = null;
   state.lastShownEnd = false;
   input.resetTurn();
+  updateStrikeWidgetUI(0, 0);
   showScreen('match');
 }
 
-// ==================== MAIN ANIMATION LOOP ====================
+// ==================== MAIN 60 FPS ANIMATION & LOCAL SIMULATION LOOP ====================
 let lastTime = performance.now();
 function loop(now) {
   requestAnimationFrame(loop);
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  const rawDt = (now - lastTime) / 1000;
+  const dt = Math.min(0.05, Math.max(0.001, rawDt));
   lastTime = now;
 
-  if (state.screen === 'match') {
+  // Rolling FPS & Ping telemetry pill (updated every 500ms)
+  state.fpsFrames += 1;
+  state.fpsAccum += rawDt;
+  if (state.fpsAccum >= 0.5) {
+    state.currentFps = Math.round(state.fpsFrames / state.fpsAccum);
+    state.fpsFrames = 0;
+    state.fpsAccum = 0;
+    const perfEl = $('perf-badge');
+    if (perfEl && state.screen === 'match') {
+      if (state.mode === 'online' && state.pingMs !== null) {
+        perfEl.textContent = `${state.currentFps} FPS • ${state.pingMs} ms`;
+      } else {
+        perfEl.textContent = `${state.currentFps} FPS`;
+      }
+    }
+  }
+
+  if (state.screen === 'match' && state.sim) {
     input.pollContinuous();
-    if (state.mode === 'training' && state.sim) {
+
+    // Training Mode OR Online Guest local 60 FPS deterministic physics + zero-lag GK prediction!
+    // (Online Host is driven by network.js's background 30 Hz authoritative interval.)
+    if (state.mode === 'training') {
       state.sim.step(dt);
       const events = state.sim.consumeEvents();
       if (events.length > 0) processEvents(events, state.sim.pitch);
+    } else if (state.mode === 'online' && !net.isHost) {
+      state.sim.step(dt);
+      state.sim.consumeEvents();
     }
+
     const snap = getActiveSnapshot();
     updateHud(snap);
     renderer.syncAndRender(dt, snap, state.localPlayerId, input.previewPlan, 'match');

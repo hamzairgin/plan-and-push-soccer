@@ -1,7 +1,8 @@
-// 100% Static Serverless P2P Multiplayer via PeerJS (WebRTC DataChannels)
-// The room creator acts as the authoritative host directly in their browser.
+// Dual-channel Zero-HoL Serverless P2P Multiplayer via PeerJS (WebRTC DataChannels)
+// - Reliable channel ('rel'): lobby updates, phase transitions, turn_start, ready, kickoff/goals
+// - Unreliable unordered channel ('fast'): 10 Hz plan previews, 18 Hz GK rail updates, 15 Hz soft corrections, ping/pong
 import { MatchSimulation } from './simulation.js';
-import { clamp } from './math.js';
+import { clamp, round2 } from './math.js';
 
 const PEER_PREFIX = 'ppsoccer-v1-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -21,7 +22,7 @@ function randomRoomCode() {
 
 export class PeerMultiplayer {
   constructor(handlers = {}) {
-    this.handlers = handlers; // { onStatus, onMessage }
+    this.handlers = handlers; // { onStatus, onMessage, onPing }
     this.peer = null;
     this.isHost = false;
     this.clientId = null;
@@ -31,17 +32,27 @@ export class PeerMultiplayer {
     // Host-only state
     this.teamSize = 3;
     this.fillBots = true;
-    this.lobbyState = 'lobby'; // 'lobby' | 'playing'
-    this.slots = {}; // { [slotId]: { clientId, name, team, role } }
-    this.guestConns = new Map(); // clientId -> DataConnection
-    this.guestNames = new Map(); // clientId -> string
+    this.lobbyState = 'lobby';
+    this.slots = {};
+    this.guests = new Map(); // cid -> { rel, fast, name, lastPlanKey }
     this.hostSim = null;
     this.tickHandle = null;
     this.lastTickTime = 0;
+    this.tickCounter = 0;
 
     // Guest-only state
-    this.hostConn = null;
+    this.relConn = null;
+    this.fastConn = null;
     this.connectTimer = null;
+    this.pingTimer = null;
+    this.lastPingMs = null;
+
+    // Client throttling & change detection (leading + trailing so final strike point always syncs!)
+    this.lastPlanSendTime = 0;
+    this.lastPlanKey = '';
+    this.pendingPlan = null;
+    this.pendingPlanKey = '';
+    this.pendingPlanTimer = null;
     this.lastGkSendTime = 0;
   }
 
@@ -53,30 +64,86 @@ export class PeerMultiplayer {
     this.handlers.onStatus?.(text);
   }
 
+  _sendRel(conn, payload) {
+    if (conn && conn.open) {
+      try {
+        conn.send(payload);
+      } catch {}
+    }
+  }
+
+  _sendFast(guestOrConn, payload, fallbackRel = null) {
+    // Host passes guest entry { rel, fast }; Guest passes null to send to host
+    if (guestOrConn && typeof guestOrConn === 'object' && 'rel' in guestOrConn) {
+      if (guestOrConn.fast && guestOrConn.fast.open) {
+        try {
+          guestOrConn.fast.send(payload);
+          return;
+        } catch {}
+      }
+      if (guestOrConn.rel && guestOrConn.rel.open) {
+        try {
+          guestOrConn.rel.send(payload);
+        } catch {}
+      }
+      return;
+    }
+    const fast = this.fastConn;
+    const rel = fallbackRel || this.relConn;
+    if (fast && fast.open) {
+      try {
+        fast.send(payload);
+        return;
+      } catch {}
+    }
+    if (rel && rel.open) {
+      try {
+        rel.send(payload);
+      } catch {}
+    }
+  }
+
   _cleanupPeer() {
     this._stopHostLoop();
+    this._stopPingLoop();
     if (this.connectTimer) {
       clearTimeout(this.connectTimer);
       this.connectTimer = null;
     }
-    if (this.hostConn) {
+    if (this.fastConn) {
       try {
-        this.hostConn.close();
+        this.fastConn.close();
       } catch {}
-      this.hostConn = null;
+      this.fastConn = null;
     }
-    for (const conn of this.guestConns.values()) {
+    if (this.relConn) {
       try {
-        conn.close();
+        this.relConn.close();
+      } catch {}
+      this.relConn = null;
+    }
+    for (const g of this.guests.values()) {
+      try {
+        g.fast?.close();
+      } catch {}
+      try {
+        g.rel?.close();
       } catch {}
     }
-    this.guestConns.clear();
-    this.guestNames.clear();
+    this.guests.clear();
     this.slots = {};
     this.hostSim = null;
     this.lobbyState = 'lobby';
     this.isHost = false;
     this.roomCode = null;
+    if (this.pendingPlanTimer) {
+      clearTimeout(this.pendingPlanTimer);
+      this.pendingPlanTimer = null;
+    }
+    this.pendingPlan = null;
+    this.lastPlanKey = '';
+    this.lastPingMs = null;
+    this.handlers.onPing?.(null);
     if (this.peer) {
       try {
         this.peer.destroy();
@@ -86,10 +153,8 @@ export class PeerMultiplayer {
   }
 
   leaveRoom() {
-    if (!this.isHost && this.hostConn && this.hostConn.open) {
-      try {
-        this.hostConn.send({ type: 'leave' });
-      } catch {}
+    if (!this.isHost && this.relConn && this.relConn.open) {
+      this._sendRel(this.relConn, { type: 'leave' });
     }
     this._cleanupPeer();
     this._emit({ type: 'room_left' });
@@ -156,7 +221,7 @@ export class PeerMultiplayer {
 
       const onOpen = () => {
         peer.off('error', onInitError);
-        peer.on('connection', (conn) => this._handleIncomingGuest(conn));
+        peer.on('connection', (conn) => this._handleIncomingChannel(conn));
         peer.on('error', (err) => {
           this._emit({ type: 'error', message: `Connection notice: ${err.type || err.message}` });
         });
@@ -176,41 +241,58 @@ export class PeerMultiplayer {
     });
   }
 
-  _handleIncomingGuest(conn) {
+  _handleIncomingChannel(conn) {
     const cid = conn.peer || `guest-${Math.random().toString(36).slice(2, 8)}`;
+    const isFast = conn.label === 'fast';
+
+    const getOrCreateGuest = () => {
+      let g = this.guests.get(cid);
+      if (!g) {
+        g = { rel: null, fast: null, name: `Friend-${this.guests.size + 1}`, joined: false };
+        this.guests.set(cid, g);
+      }
+      return g;
+    };
 
     conn.on('open', () => {
-      if (this.lobbyState !== 'lobby') {
-        conn.send({ type: 'error', message: 'Match already in progress.' });
-        setTimeout(() => {
-          try {
-            conn.close();
-          } catch {}
-        }, 250);
-        return;
+      const g = getOrCreateGuest();
+      if (isFast) {
+        g.fast = conn;
+      } else {
+        g.rel = conn;
+        if (!g.joined) {
+          if (this.lobbyState !== 'lobby') {
+            this._sendRel(conn, { type: 'error', message: 'Match already in progress.' });
+            setTimeout(() => {
+              try {
+                conn.close();
+              } catch {}
+            }, 250);
+            this.guests.delete(cid);
+            return;
+          }
+          const activeCount = Array.from(this.guests.values()).filter((x) => x.joined).length;
+          if (activeCount + 1 >= this.teamSize * 2) {
+            this._sendRel(conn, { type: 'error', message: 'Room is full.' });
+            setTimeout(() => {
+              try {
+                conn.close();
+              } catch {}
+            }, 250);
+            this.guests.delete(cid);
+            return;
+          }
+          g.joined = true;
+          this._assignFirstOpenSlot(cid, g.name);
+          this._sendRel(conn, {
+            type: 'room_joined',
+            clientId: cid,
+            isHost: false,
+            lobby: this._buildLobbyState(),
+          });
+          this._broadcastLobby();
+        }
       }
-      if (this.guestConns.size + 1 >= this.teamSize * 2) {
-        conn.send({ type: 'error', message: 'Room is full.' });
-        setTimeout(() => {
-          try {
-            conn.close();
-          } catch {}
-        }, 250);
-        return;
-      }
-
-      this.guestConns.set(cid, conn);
-      const defaultName = `Friend-${this.guestConns.size}`;
-      this.guestNames.set(cid, defaultName);
-      this._assignFirstOpenSlot(cid, defaultName);
-
-      conn.send({
-        type: 'room_joined',
-        clientId: cid,
-        isHost: false,
-        lobby: this._buildLobbyState(),
-      });
-      this._broadcastLobby();
     });
 
     conn.on('data', (msg) => {
@@ -219,9 +301,16 @@ export class PeerMultiplayer {
     });
 
     const handleDisconnect = () => {
-      if (!this.guestConns.has(cid)) return;
-      this.guestConns.delete(cid);
-      this.guestNames.delete(cid);
+      const g = this.guests.get(cid);
+      if (!g) return;
+      if (isFast) {
+        g.fast = null;
+        return; // Losing fast channel alone falls back cleanly to rel
+      }
+      try {
+        g.fast?.close();
+      } catch {}
+      this.guests.delete(cid);
       for (const sid of Object.keys(this.slots)) {
         if (this.slots[sid].clientId === cid) delete this.slots[sid];
       }
@@ -238,9 +327,15 @@ export class PeerMultiplayer {
   }
 
   _handleHostMessage(cid, msg) {
+    const g = this.guests.get(cid);
+    if (msg.type === 'ping') {
+      if (g) this._sendFast(g, { type: 'pong', ts: msg.ts });
+      return;
+    }
+
     if (msg.type === 'hello' || msg.type === 'set_name') {
-      const clean = String(msg.name || '').trim().slice(0, 14) || this.guestNames.get(cid) || 'Friend';
-      this.guestNames.set(cid, clean);
+      const clean = String(msg.name || '').trim().slice(0, 14) || (g ? g.name : 'Friend');
+      if (g) g.name = clean;
       const slot = this._findClientSlot(cid);
       if (slot) slot.info.name = clean;
       if (this.lobbyState === 'lobby') this._broadcastLobby();
@@ -248,36 +343,106 @@ export class PeerMultiplayer {
       if (this._pickSlotForClient(cid, msg.team, msg.role, msg.slotIndex)) {
         this._broadcastLobby();
       }
-    } else if (msg.type === 'submit_plan') {
-      if (this.hostSim) {
+    } else if (msg.type === 'plan_preview') {
+      if (this.hostSim && this.hostSim.phase === 'plan') {
         const p = this.hostSim.getPlayerByClient(cid);
         if (p) {
-          this.hostSim.setPlayerPlan(p.id, msg.plan);
-          this._broadcastSnapshotsNow([]);
+          const decoded = msg.p
+            ? {
+                action: msg.p[0],
+                p2: { x: msg.p[1], z: msg.p[2] },
+                hitX: msg.p[3] || 0,
+                hitY: msg.p[4] || 0,
+              }
+            : null;
+          const sanitized = this.hostSim.setPlayerPlan(p.id, decoded);
+          // Relay live teammate arrow ONLY to same-team guests (strict fog-of-war!)
+          this._relayTeamPlan(p.team, p.id, sanitized);
         }
       }
     } else if (msg.type === 'set_ready') {
       if (this.hostSim) {
         const p = this.hostSim.getPlayerByClient(cid);
         if (p) {
+          const wasPhase = this.hostSim.phase;
+          const allOtherHumanReady = this.hostSim.players.every(
+            (pl) => pl.isBot || pl.role !== 'outfield' || pl.id === p.id || pl.ready
+          );
+          if (wasPhase === 'plan' && msg.ready && allOtherHumanReady) {
+            if (!this.hostSim.aiPlannedThisTurn) {
+              this.hostSim._computeAllBotPlans();
+              this.hostSim.aiPlannedThisTurn = true;
+            }
+            this.lastTurnStartPkt = this.hostSim.exportTurnStartPacket();
+          }
           this.hostSim.setPlayerReady(p.id, Boolean(msg.ready));
-          this._broadcastSnapshotsNow(this.hostSim.consumeEvents());
+          this._broadcastReadyState(p.id, Boolean(msg.ready));
+          if (wasPhase === 'plan' && this.hostSim.phase === 'push') {
+            this._broadcastTurnStart(this.hostSim.consumeEvents());
+          }
         }
       }
-    } else if (msg.type === 'gk_input') {
+    } else if (msg.type === 'gk_fast') {
       if (this.hostSim) {
         const p = this.hostSim.getPlayerByClient(cid);
-        if (p) {
-          this.hostSim.setGoalkeeperInput(p.id, msg);
+        if (p && p.role === 'gk') {
+          this.hostSim.setGoalkeeperInput(p.id, {
+            dir: msg.d,
+            targetZ: msg.tz,
+            dive: Boolean(msg.dv),
+          });
         }
       }
     } else if (msg.type === 'leave') {
-      const conn = this.guestConns.get(cid);
-      if (conn) {
+      if (g) {
         try {
-          conn.close();
+          g.rel?.close();
         } catch {}
       }
+    }
+  }
+
+  _relayTeamPlan(team, playerId, plan) {
+    const compact = plan
+      ? [plan.action, round2(plan.p2.x), round2(plan.p2.z), round2(plan.hitX || 0), round2(plan.hitY || 0)]
+      : null;
+    const pkt = { type: 'teammate_plan', id: playerId, p: compact };
+    for (const [cid, g] of this.guests.entries()) {
+      const slot = this._findClientSlot(cid);
+      if (slot && slot.info.team === team) {
+        this._sendFast(g, pkt);
+      }
+    }
+  }
+
+  _broadcastReadyState(playerId, ready) {
+    const pkt = { type: 'player_ready', id: playerId, r: ready ? 1 : 0 };
+    for (const g of this.guests.values()) {
+      this._sendRel(g.rel, pkt);
+    }
+  }
+
+  _broadcastAiPlans() {
+    if (!this.hostSim) return;
+    const bluePlans = [];
+    const redPlans = [];
+    for (const p of this.hostSim.players) {
+      if (!p.plan || !p.isBot) continue;
+      const entry = [
+        p.id,
+        p.plan.action,
+        round2(p.plan.p2.x),
+        round2(p.plan.p2.z),
+        round2(p.plan.hitX || 0),
+        round2(p.plan.hitY || 0),
+      ];
+      if (p.team === 'blue') bluePlans.push(entry);
+      else redPlans.push(entry);
+    }
+    for (const [cid, g] of this.guests.entries()) {
+      const slot = this._findClientSlot(cid);
+      const list = slot && slot.info.team === 'red' ? redPlans : bluePlans;
+      this._sendFast(g, { type: 'team_plans_batch', list });
     }
   }
 
@@ -328,7 +493,8 @@ export class PeerMultiplayer {
     if (occ && occ.clientId !== cid) return false;
 
     const existing = this._findClientSlot(cid);
-    const name = existing ? existing.info.name : cid === 'host' ? this.myName : this.guestNames.get(cid) || 'Friend';
+    const g = this.guests.get(cid);
+    const name = existing ? existing.info.name : cid === 'host' ? this.myName : g ? g.name : 'Friend';
     if (existing) delete this.slots[existing.sid];
     this.slots[sid] = { clientId: cid, name, team, role };
     return true;
@@ -365,6 +531,7 @@ export class PeerMultiplayer {
       };
     });
 
+    const activeGuests = Array.from(this.guests.values()).filter((g) => g.joined).length;
     return {
       code: this.roomCode,
       hostId: 'host',
@@ -372,30 +539,105 @@ export class PeerMultiplayer {
       fillBots: this.fillBots,
       state: this.lobbyState,
       slots: slotsList,
-      playerCount: 1 + this.guestConns.size,
+      playerCount: 1 + activeGuests,
     };
   }
 
   _broadcastLobby() {
     const payload = { type: 'lobby_state', lobby: this._buildLobbyState() };
     this._emit(payload);
-    for (const conn of this.guestConns.values()) {
-      if (conn.open) conn.send(payload);
+    for (const g of this.guests.values()) {
+      this._sendRel(g.rel, payload);
+    }
+  }
+
+  _broadcastTurnStart(events = []) {
+    if (!this.hostSim) return;
+    // NOTE: Before calling _startPushPhase, plans were locked. Here we pass exported pre-push pkt.
+    const pkt = this.lastTurnStartPkt;
+    if (pkt) {
+      const msg = { type: 'turn_start', pkt, events };
+      for (const g of this.guests.values()) {
+        this._sendRel(g.rel, msg);
+      }
+    }
+    if (events.length > 0) {
+      this._emit({ type: 'host_events', events });
+    }
+  }
+
+  _broadcastPhaseSync(events = []) {
+    if (!this.hostSim) return;
+    const sync = this.hostSim.exportPhaseSync(events);
+    const msg = { type: 'phase_sync', sync };
+    for (const g of this.guests.values()) {
+      this._sendRel(g.rel, msg);
+    }
+    if (events.length > 0) {
+      this._emit({ type: 'host_events', events });
     }
   }
 
   _startHostLoop() {
     this._stopHostLoop();
     this.lastTickTime = performance.now();
+    this.tickCounter = 0;
+    this.hostAiSentTurn = -1;
+
     this.tickHandle = setInterval(() => {
       if (!this.hostSim || this.lobbyState !== 'playing') return;
       const now = performance.now();
       const dt = Math.min(0.05, (now - this.lastTickTime) / 1000);
       this.lastTickTime = now;
+      this.tickCounter += 1;
+
+      const prevPhase = this.hostSim.phase;
+      // Save exact locked plans right before automatic PLAN -> PUSH transition!
+      if (prevPhase === 'plan' && this.hostSim.phaseTimer - dt <= 0.01) {
+        if (!this.hostSim.aiPlannedThisTurn) {
+          this.hostSim._computeAllBotPlans();
+          this.hostSim.aiPlannedThisTurn = true;
+        }
+        this.lastTurnStartPkt = this.hostSim.exportTurnStartPacket();
+      }
+
       this.hostSim.step(dt);
       const events = this.hostSim.consumeEvents();
-      this._broadcastSnapshotsNow(events);
-    }, 33); // ~30 Hz authoritative host simulation & snapshot broadcast
+      const curPhase = this.hostSim.phase;
+
+      // Once AI bots plan during PLAN, share ONLY same-team AI arrows once reliably
+      if (
+        curPhase === 'plan' &&
+        this.hostSim.aiPlannedThisTurn &&
+        this.hostAiSentTurn !== this.hostSim.turnNumber
+      ) {
+        this.hostAiSentTurn = this.hostSim.turnNumber;
+        this._broadcastAiPlans();
+      }
+
+      if (prevPhase !== curPhase) {
+        if (curPhase === 'push') {
+          this._broadcastTurnStart(events);
+        } else {
+          this._broadcastPhaseSync(events);
+        }
+      } else if (events.length > 0) {
+        // Forward crisp instant SFX/VFX events during execution (kicks, bumps, saves, posts!)
+        this._emit({ type: 'host_events', events });
+        const evMsg = { type: 'ev', events };
+        for (const g of this.guests.values()) {
+          this._sendFast(g, evMsg);
+        }
+      }
+
+      // Send ultra-compact 15 Hz unreliable correction packet (every 2 ticks @ 30 Hz)!
+      if (this.tickCounter % 2 === 0) {
+        const corrMsg = { type: 'corr', c: this.hostSim.exportFastCorrection() };
+        for (const g of this.guests.values()) {
+          this._sendFast(g, corrMsg);
+        }
+      }
+    }, 33);
   }
 
   _stopHostLoop() {
@@ -405,30 +647,7 @@ export class PeerMultiplayer {
     }
   }
 
-  _broadcastSnapshotsNow(events = []) {
-    if (!this.hostSim) return;
-    const blueSnap = {
-      type: 'match_snapshot',
-      snapshot: this.hostSim.buildSnapshotForTeam('blue', events),
-    };
-    const redSnap = {
-      type: 'match_snapshot',
-      snapshot: this.hostSim.buildSnapshotForTeam('red', events),
-    };
-
-    const hostSlot = this._findClientSlot('host');
-    const hostTeam = hostSlot ? hostSlot.info.team : 'blue';
-    this._emit(hostTeam === 'red' ? redSnap : blueSnap);
-
-    for (const [cid, conn] of this.guestConns.entries()) {
-      if (!conn.open) continue;
-      const gSlot = this._findClientSlot(cid);
-      const gTeam = gSlot ? gSlot.info.team : 'blue';
-      conn.send(gTeam === 'red' ? redSnap : blueSnap);
-    }
-  }
-
-  // ==================== GUEST JOIN ====================
+  // ==================== GUEST JOIN (DUAL CHANNEL) ====================
   joinRoom(rawCode, name) {
     if (typeof window.Peer !== 'function') {
       this._emit({ type: 'error', message: 'PeerJS failed to load. Refresh and try again.' });
@@ -453,7 +672,7 @@ export class PeerMultiplayer {
     this.peer = peer;
 
     this.connectTimer = setTimeout(() => {
-      if (!this.hostConn || !this.hostConn.open) {
+      if (!this.relConn || !this.relConn.open) {
         this._cleanupPeer();
         this._emit({
           type: 'error',
@@ -463,33 +682,48 @@ export class PeerMultiplayer {
     }, 12000);
 
     peer.on('open', () => {
-      const conn = peer.connect(PEER_PREFIX + code, { reliable: true });
-      this.hostConn = conn;
+      const hostPeerId = PEER_PREFIX + code;
+      // Channel 1: Reliable ordered for critical events (lobby, turn_start, phase_sync, ready)
+      const rel = peer.connect(hostPeerId, { label: 'rel', reliable: true });
+      // Channel 2: Unreliable unordered for real-time streams (previews, GK rail, 15 Hz corrections, ping)
+      const fast = peer.connect(hostPeerId, { label: 'fast', reliable: false });
+      this.relConn = rel;
+      this.fastConn = fast;
 
-      conn.on('open', () => {
+      const onData = (msg) => {
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'pong') {
+          const rtt = Math.max(1, Math.round(performance.now() - msg.ts));
+          this.lastPingMs = rtt;
+          this.handlers.onPing?.(rtt);
+          return;
+        }
+        if (msg.type === 'room_joined') {
+          this.clientId = msg.clientId;
+        }
+        this._emit(msg);
+      };
+
+      rel.on('open', () => {
         if (this.connectTimer) {
           clearTimeout(this.connectTimer);
           this.connectTimer = null;
         }
         this._status('Connected!');
-        conn.send({ type: 'hello', name: this.myName });
+        this._sendRel(rel, { type: 'hello', name: this.myName });
+        this._startPingLoop();
       });
 
-      conn.on('data', (msg) => {
-        if (!msg || typeof msg !== 'object') return;
-        if (msg.type === 'room_joined') {
-          this.clientId = msg.clientId;
-        }
-        this._emit(msg);
-      });
+      rel.on('data', onData);
+      fast.on('data', onData);
 
-      conn.on('close', () => {
+      rel.on('close', () => {
         this._cleanupPeer();
         this._emit({ type: 'error', message: 'Host disconnected from the room.' });
         this._emit({ type: 'room_left' });
       });
 
-      conn.on('error', () => {
+      rel.on('error', () => {
         this._cleanupPeer();
         this._emit({ type: 'error', message: `Connection error with room "${code}".` });
       });
@@ -509,6 +743,24 @@ export class PeerMultiplayer {
     });
   }
 
+  _startPingLoop() {
+    this._stopPingLoop();
+    const sendPing = () => {
+      if (!this.isHost) {
+        this._sendFast(null, { type: 'ping', ts: performance.now() });
+      }
+    };
+    sendPing();
+    this.pingTimer = setInterval(sendPing, 2000);
+  }
+
+  _stopPingLoop() {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+  }
+
   // ==================== UNIFIED ACTIONS (HOST OR GUEST) ====================
   setName(name) {
     const clean = String(name || '').trim().slice(0, 14) || 'Striker';
@@ -517,8 +769,8 @@ export class PeerMultiplayer {
       const slot = this._findClientSlot('host');
       if (slot) slot.info.name = clean;
       if (this.lobbyState === 'lobby') this._broadcastLobby();
-    } else if (this.hostConn && this.hostConn.open) {
-      this.hostConn.send({ type: 'set_name', name: clean });
+    } else {
+      this._sendRel(this.relConn, { type: 'set_name', name: clean });
     }
   }
 
@@ -539,8 +791,8 @@ export class PeerMultiplayer {
       if (this._pickSlotForClient('host', team, role, slotIndex)) {
         this._broadcastLobby();
       }
-    } else if (this.hostConn && this.hostConn.open) {
-      this.hostConn.send({ type: 'pick_slot', team, role, slotIndex });
+    } else {
+      this._sendRel(this.relConn, { type: 'pick_slot', team, role, slotIndex });
     }
   }
 
@@ -556,11 +808,14 @@ export class PeerMultiplayer {
     }
 
     this.lobbyState = 'playing';
+    this.lastTurnStartPkt = null;
+    this.hostAiSentTurn = -1;
     this.hostSim = new MatchSimulation({
       teamSize: this.teamSize,
       slotAssignments: this.slots,
     });
 
+    const initSync = this.hostSim.exportPhaseSync(this.hostSim.consumeEvents());
     const hostSlot = this._findClientSlot('host');
     this._emit({
       type: 'match_started',
@@ -568,21 +823,25 @@ export class PeerMultiplayer {
       team: hostSlot ? hostSlot.info.team : 'blue',
       teamSize: this.teamSize,
       code: this.roomCode,
+      slots: this.slots,
+      isHost: true,
+      sync: initSync,
     });
 
-    for (const [cid, conn] of this.guestConns.entries()) {
-      if (!conn.open) continue;
+    for (const [cid, g] of this.guests.entries()) {
       const gSlot = this._findClientSlot(cid);
-      conn.send({
+      this._sendRel(g.rel, {
         type: 'match_started',
         playerId: gSlot ? gSlot.sid : null,
         team: gSlot ? gSlot.info.team : 'blue',
         teamSize: this.teamSize,
         code: this.roomCode,
+        slots: this.slots,
+        isHost: false,
+        sync: initSync,
       });
     }
 
-    this._broadcastSnapshotsNow(this.hostSim.consumeEvents());
     this._startHostLoop();
   }
 
@@ -593,17 +852,62 @@ export class PeerMultiplayer {
     this.startMatch();
   }
 
-  submitPlan(plan) {
+  _flushPlanSend(plan, compact, key) {
+    this.lastPlanKey = key;
+    this.lastPlanSendTime = performance.now();
+    this.pendingPlan = null;
     if (this.isHost) {
       if (this.hostSim) {
         const p = this.hostSim.getPlayerByClient('host');
         if (p) {
-          this.hostSim.setPlayerPlan(p.id, plan);
-          this._broadcastSnapshotsNow([]);
+          const sanitized = this.hostSim.setPlayerPlan(p.id, plan);
+          this._relayTeamPlan(p.team, p.id, sanitized);
         }
       }
-    } else if (this.hostConn && this.hostConn.open) {
-      this.hostConn.send({ type: 'submit_plan', plan });
+      return;
+    }
+    this._sendFast(null, { type: 'plan_preview', p: compact });
+  }
+
+  submitPlan(plan) {
+    const compact = plan
+      ? [plan.action, round2(plan.p2.x), round2(plan.p2.z), round2(plan.hitX || 0), round2(plan.hitY || 0)]
+      : null;
+    const key = compact ? compact.join('|') : 'null';
+
+    // Always keep Host's local sim state up-to-date immediately
+    if (this.isHost && this.hostSim) {
+      const p = this.hostSim.getPlayerByClient('host');
+      if (p) this.hostSim.setPlayerPlan(p.id, plan);
+    }
+
+    if (key === this.lastPlanKey) {
+      if (this.pendingPlanTimer) {
+        clearTimeout(this.pendingPlanTimer);
+        this.pendingPlanTimer = null;
+      }
+      return;
+    }
+
+    const elapsed = performance.now() - this.lastPlanSendTime;
+    if (elapsed >= 100) {
+      if (this.pendingPlanTimer) {
+        clearTimeout(this.pendingPlanTimer);
+        this.pendingPlanTimer = null;
+      }
+      this._flushPlanSend(plan, compact, key);
+    } else {
+      // Schedule trailing send so final (hitX, hitY) strike point is NEVER dropped by throttling!
+      this.pendingPlan = { plan, compact, key };
+      if (!this.pendingPlanTimer) {
+        this.pendingPlanTimer = setTimeout(() => {
+          this.pendingPlanTimer = null;
+          if (this.pendingPlan) {
+            const { plan: pp, compact: cc, key: kk } = this.pendingPlan;
+            this._flushPlanSend(pp, cc, kk);
+          }
+        }, 105 - elapsed);
+      }
     }
   }
 
@@ -612,12 +916,24 @@ export class PeerMultiplayer {
       if (this.hostSim) {
         const p = this.hostSim.getPlayerByClient('host');
         if (p) {
+          const wasPhase = this.hostSim.phase;
+          // Ensure latest plan is relayed to teammates before launching!
+          if (p.plan) this._relayTeamPlan(p.team, p.id, p.plan);
+          if (wasPhase === 'plan' && ready) {
+            if (!this.hostSim.aiPlannedThisTurn) {
+              this.hostSim._computeAllBotPlans();
+              this.hostSim.aiPlannedThisTurn = true;
+            }
+            this.lastTurnStartPkt = this.hostSim.exportTurnStartPacket();
+          }
           this.hostSim.setPlayerReady(p.id, Boolean(ready));
-          this._broadcastSnapshotsNow(this.hostSim.consumeEvents());
+          if (wasPhase === 'plan' && this.hostSim.phase === 'push') {
+            this._broadcastTurnStart(this.hostSim.consumeEvents());
+          }
         }
       }
-    } else if (this.hostConn && this.hostConn.open) {
-      this.hostConn.send({ type: 'set_ready', ready: Boolean(ready) });
+    } else {
+      this._sendRel(this.relConn, { type: 'set_ready', ready: Boolean(ready) });
     }
   }
 
@@ -625,17 +941,19 @@ export class PeerMultiplayer {
     if (this.isHost) {
       if (this.hostSim) {
         const p = this.hostSim.getPlayerByClient('host');
-        if (p) {
-          this.hostSim.setGoalkeeperInput(p.id, input);
-        }
+        if (p) this.hostSim.setGoalkeeperInput(p.id, input);
       }
       return;
     }
+
+    // Throttle GK fast updates to ~18 Hz (55ms), send Dive immediately!
     const now = performance.now();
-    if (!input.dive && now - this.lastGkSendTime < 30) return;
+    if (!input.dive && now - this.lastGkSendTime < 55) return;
     this.lastGkSendTime = now;
-    if (this.hostConn && this.hostConn.open) {
-      this.hostConn.send({ type: 'gk_input', ...input });
-    }
+    const pkt = { type: 'gk_fast' };
+    if (input.dir !== undefined) pkt.d = round2(input.dir);
+    if (input.targetZ !== undefined) pkt.tz = round2(input.targetZ);
+    if (input.dive) pkt.dv = 1;
+    this._sendFast(null, pkt);
   }
 }

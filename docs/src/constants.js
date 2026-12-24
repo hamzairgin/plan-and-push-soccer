@@ -109,26 +109,37 @@ export const PHYSICS = {
   GK_AI_REACTION_DELAY: 0.2,
   GK_DEFLECT_MIN_X: 10.5,
 
-  // Friction & restitution
+  // Friction, loft/spin & restitution
   GRASS_DRAG: 1.55,
   PLAYER_SLIDE_DRAG: 5.2,
   WALL_RESTITUTION: 0.78,
   POST_RESTITUTION: 0.85,
   GRAVITY: 26.0,
-  BALL_BOUNCE_Y: 0.56,
+  BALL_BOUNCE_Y: 0.54,
+  PLAYER_HEIGHT: 1.85,
+  GK_REACH_HEIGHT: 2.35,
+  CHIP_MAX_VY_SHOOT: 13.8,
+  CHIP_MAX_VY_PASS: 11.4,
+  TOPSPIN_SPEED_BONUS: 0.1,
+  BACKSPIN_BOUNCE_BRAKE: 0.28,
   KICK_IMMUNITY_TIME: 0.24,
   BLOCK_SPEED_THRESHOLD: 19.0,
   POSSESSION_OFFSET: 1.08,
   STEAL_BUMP_SPEED: 2.2,
 };
 
-// Max midpoint perpendicular deflection as a fraction of chord length
-// Keeps curves tactical, readable, and subtle — never sharp U-turns
+// Realistic, subtle Magnus lateral curl limits when |hitX| = 1.0 on the Ball Strike Point widget.
+// Keeps shots & passes tactical and authentic — never boomerang curves.
+export const STRIKE_CURVE_LIMITS = {
+  shoot: 0.13,
+  pass: 0.1,
+};
+
 export const CURVE_LIMITS = {
-  shoot: 0.24,
-  pass: 0.18,
-  dribble: 0.16,
-  move: 0.15,
+  shoot: 0.13,
+  pass: 0.1,
+  dribble: 0.0,
+  move: 0.0,
 };
 
 export const ACTION_COLORS = {

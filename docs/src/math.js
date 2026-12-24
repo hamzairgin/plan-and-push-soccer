@@ -1,5 +1,5 @@
-// Shared quadratic Bezier & subtle-curve math for Plan & Push Soccer
-import { CURVE_LIMITS, PHYSICS, getMaxRangeForAction } from './constants.js';
+// Shared quadratic Bezier, Ball Strike Point (hitX, hitY) & 3D loft/spin math
+import { CURVE_LIMITS, PHYSICS, STRIKE_CURVE_LIMITS, getMaxRangeForAction } from './constants.js';
 
 export function clamp(val, min, max) {
   return val < min ? min : val > max ? max : val;
@@ -9,8 +9,72 @@ export function lerp(a, b, t) {
   return a + (b - a) * t;
 }
 
+export function round2(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
 export function dist2D(ax, az, bx, bz) {
   return Math.hypot(bx - ax, bz - az);
+}
+
+/**
+ * Clamps normalized strike coordinates (hitX, hitY) inside the unit circle.
+ * hitX in [-1, 1]: right (+1) curls left, left (-1) curls right.
+ * hitY in [-1, 1]: bottom (-1) lofts/chips high with backspin, top (+1) drives low with topspin.
+ */
+export function clampStrikePoint(hitX = 0, hitY = 0) {
+  let x = Number(hitX) || 0;
+  let y = Number(hitY) || 0;
+  const r = Math.hypot(x, y);
+  if (r > 1) {
+    x /= r;
+    y /= r;
+  }
+  return {
+    hitX: round2(clamp(x, -1, 1)),
+    hitY: round2(clamp(y, -1, 1)),
+  };
+}
+
+/**
+ * Shared deterministic launch parameters used by BOTH simulation physics and 3D trajectory preview.
+ */
+export function computeBallLaunchParams(action, length, hitX = 0, hitY = 0) {
+  const isShoot = action === 'shoot';
+  const sp = clampStrikePoint(hitX, hitY);
+  const powerFrac = clamp(
+    length / (isShoot ? PHYSICS.MAX_SHOT_RANGE * 0.85 : PHYSICS.MAX_PASS_RANGE * 0.85),
+    0.18,
+    1.0
+  );
+
+  const chip = sp.hitY < 0 ? clamp(-sp.hitY, 0, 1) : 0;
+  const topspin = sp.hitY > 0 ? clamp(sp.hitY, 0, 1) : 0;
+
+  let baseSpeed = isShoot
+    ? PHYSICS.SHOT_MIN_SPEED + (PHYSICS.SHOT_MAX_SPEED - PHYSICS.SHOT_MIN_SPEED) * powerFrac
+    : PHYSICS.PASS_MIN_SPEED + (PHYSICS.PASS_MAX_SPEED - PHYSICS.PASS_MIN_SPEED) * powerFrac;
+
+  // Topspin drives the ball harder & faster; strong chips trade slight horizontal speed for loft height
+  baseSpeed *= 1 + topspin * PHYSICS.TOPSPIN_SPEED_BONUS - chip * 0.14;
+
+  const baseLowVy = isShoot ? 0.55 + powerFrac * 0.65 : 0.3 + powerFrac * 0.35;
+  const maxChipVy = isShoot ? PHYSICS.CHIP_MAX_VY_SHOOT : PHYSICS.CHIP_MAX_VY_PASS;
+  const vy =
+    chip > 0.02
+      ? baseLowVy + chip * (maxChipVy - baseLowVy) * (0.65 + 0.35 * powerFrac)
+      : Math.max(0.18, baseLowVy * (1 - topspin * 0.65));
+
+  const dragMult = 1 - topspin * 0.22 + chip * 0.18;
+
+  return {
+    speed: baseSpeed,
+    vy,
+    dragMult,
+    backspin: chip,
+    topspin,
+    powerFrac,
+  };
 }
 
 export function evalQuadBezier(p0, p1, p2, t) {
@@ -84,7 +148,6 @@ export function clampPointToPitch(pt, pitch, action) {
   const maxW = pitch.halfW - margin;
   const z = clamp(pt.z, -maxW, maxW);
   let maxL = pitch.halfL - margin;
-  // Allow shots to aim into the goal mouths
   if (action === 'shoot' && Math.abs(z) < pitch.goalHalfW - PHYSICS.BALL_RADIUS * 0.5) {
     maxL = pitch.halfL + pitch.goalDepth * 0.8;
   }
@@ -92,135 +155,52 @@ export function clampPointToPitch(pt, pitch, action) {
   return { x, z };
 }
 
-export function clampCurvePlan(plan, pitch) {
-  if (!plan || !plan.p0 || !plan.p2) return null;
-  const action = CURVE_LIMITS[plan.action] !== undefined ? plan.action : 'move';
-  const maxRange = getMaxRangeForAction(action);
-  const p0 = { x: Number(plan.p0.x) || 0, z: Number(plan.p0.z) || 0 };
-  let rawEnd = { x: Number(plan.p2.x) || p0.x, z: Number(plan.p2.z) || p0.z };
+/**
+ * Builds a clean straight base aim plan shaped solely by the Ball Strike Point (hitX, hitY).
+ * - Right side of ball (hitX > 0) bends subtly LEFT relative to shot direction.
+ * - Left side of ball (hitX < 0) bends subtly RIGHT relative to shot direction.
+ * - Move & Dribble are always straight (hitX = 0, hitY = 0).
+ */
+export function buildPlanFromAim(p0Input, p2Input, action, pitch, hitX = 0, hitY = 0) {
+  if (!p0Input || !p2Input) return null;
+  const safeAction = CURVE_LIMITS[action] !== undefined ? action : 'move';
+  const maxRange = getMaxRangeForAction(safeAction);
+  const p0 = { x: round2(p0Input.x), z: round2(p0Input.z) };
+  let rawEnd = { x: Number(p2Input.x) || p0.x, z: Number(p2Input.z) || p0.z };
 
-  // Clamp endpoint distance to action max range
   let dx = rawEnd.x - p0.x;
   let dz = rawEnd.z - p0.z;
   let chordLen = Math.hypot(dx, dz);
-  if (chordLen < PHYSICS.MIN_PLAN_DIST) {
-    return null;
-  }
+  if (chordLen < PHYSICS.MIN_PLAN_DIST) return null;
+
   if (chordLen > maxRange) {
     const scale = maxRange / chordLen;
     rawEnd = { x: p0.x + dx * scale, z: p0.z + dz * scale };
   }
 
-  const p2 = clampPointToPitch(rawEnd, pitch, action);
+  const p2c = clampPointToPitch(rawEnd, pitch, safeAction);
+  const p2 = { x: round2(p2c.x), z: round2(p2c.z) };
   dx = p2.x - p0.x;
   dz = p2.z - p0.z;
   chordLen = Math.hypot(dx, dz);
-  if (chordLen < PHYSICS.MIN_PLAN_DIST) {
-    return null;
-  }
+  if (chordLen < PHYSICS.MIN_PLAN_DIST) return null;
 
+  const isBallStrike = safeAction === 'shoot' || safeAction === 'pass';
+  const sp = isBallStrike ? clampStrikePoint(hitX, hitY) : { hitX: 0, hitY: 0 };
+
+  // Left-hand normal viewed from +Y above: for u=(1,0), L=(0,-1) which is north/left!
   const ux = dx / chordLen;
   const uz = dz / chordLen;
-  // Perpendicular unit vector (left-hand normal on XZ plane)
-  const nx = -uz;
-  const nz = ux;
+  const lx = uz;
+  const lz = -ux;
 
-  const midX = (p0.x + p2.x) * 0.5;
-  const midZ = (p0.z + p2.z) * 0.5;
-
-  const rawP1 = plan.p1 || { x: midX, z: midZ };
-  const ctrlOffset = (Number(rawP1.x) - midX) * nx + (Number(rawP1.z) - midZ) * nz;
-  // For a quadratic Bezier, midpoint deflection equals 0.5 * control offset
-  const maxDeflect = CURVE_LIMITS[action] * chordLen;
-  const deflect = clamp(ctrlOffset * 0.5, -maxDeflect, maxDeflect);
-  const p1 = {
-    x: midX + nx * (deflect * 2),
-    z: midZ + nz * (deflect * 2),
-  };
-
-  const table = buildArcLengthTable(p0, p1, p2, 24);
-  const bendRatio = chordLen > 1e-4 ? deflect / chordLen : 0;
-
-  return {
-    action,
-    p0,
-    p1,
-    p2,
-    length: table.totalLength,
-    bendRatio,
-  };
-}
-
-/**
- * Fits a smooth, realistic subtle quadratic Bezier curve from a freehand stroke.
- * extraBend is in normalized units [-1, 1] scaled against the action's CURVE_LIMITS.
- */
-export function fitSubtleCurveFromStroke(p0Input, strokePoints, action, pitch, extraBend = 0) {
-  if (!strokePoints || strokePoints.length === 0) return null;
-  const safeAction = CURVE_LIMITS[action] !== undefined ? action : 'move';
-  const maxRange = getMaxRangeForAction(safeAction);
-  const p0 = { x: p0Input.x, z: p0Input.z };
-  const last = strokePoints[strokePoints.length - 1];
-
-  let dx = last.x - p0.x;
-  let dz = last.z - p0.z;
-  let chordLen = Math.hypot(dx, dz);
-  if (chordLen < PHYSICS.MIN_PLAN_DIST) {
-    return null;
-  }
-
-  let endCandidate = last;
-  if (chordLen > maxRange) {
-    const s = maxRange / chordLen;
-    endCandidate = { x: p0.x + dx * s, z: p0.z + dz * s };
-  }
-  const p2 = clampPointToPitch(endCandidate, pitch, safeAction);
-  dx = p2.x - p0.x;
-  dz = p2.z - p0.z;
-  chordLen = Math.hypot(dx, dz);
-  if (chordLen < PHYSICS.MIN_PLAN_DIST) {
-    return null;
-  }
-
-  const ux = dx / chordLen;
-  const uz = dz / chordLen;
-  const nx = -uz;
-  const nz = ux;
-
-  // Weighted perpendicular deviation from the chord across the stroke
-  let weightSum = 0;
-  let weightedDev = 0;
-  for (let i = 0; i < strokePoints.length; i++) {
-    const sp = strokePoints[i];
-    const relX = sp.x - p0.x;
-    const relZ = sp.z - p0.z;
-    const proj = relX * ux + relZ * uz;
-    const u = proj / chordLen;
-    if (u <= 0.05 || u >= 0.95) continue;
-    const perp = relX * nx + relZ * nz;
-    // Quadratic Bezier basis weight peaked at u = 0.5
-    const w = Math.sin(u * Math.PI);
-    weightedDev += perp * w;
-    weightSum += w * (4 * u * (1 - u));
-  }
-
-  const maxDeflect = CURVE_LIMITS[safeAction] * chordLen;
-  let deflect = weightSum > 0.25 ? (weightedDev / weightSum) * 0.92 : 0;
-  // Deadzone so straight drags feel crisp and clean
-  if (Math.abs(deflect) < 0.03 * chordLen) {
-    deflect = 0;
-  }
-  // Add manual bend adjustment (Q/E or wheel)
-  if (extraBend !== 0) {
-    deflect += clamp(extraBend, -1, 1) * maxDeflect;
-  }
-  deflect = clamp(deflect, -maxDeflect, maxDeflect);
-
+  const curveLimit = isBallStrike ? STRIKE_CURVE_LIMITS[safeAction] : 0;
+  const deflect = sp.hitX * curveLimit * chordLen;
   const midX = (p0.x + p2.x) * 0.5;
   const midZ = (p0.z + p2.z) * 0.5;
   const p1 = {
-    x: midX + nx * (deflect * 2),
-    z: midZ + nz * (deflect * 2),
+    x: round2(midX + lx * (deflect * 2)),
+    z: round2(midZ + lz * (deflect * 2)),
   };
 
   const table = buildArcLengthTable(p0, p1, p2, 24);
@@ -229,30 +209,96 @@ export function fitSubtleCurveFromStroke(p0Input, strokePoints, action, pitch, e
     p0,
     p1,
     p2,
-    length: table.totalLength,
-    bendRatio: chordLen > 1e-4 ? deflect / chordLen : 0,
+    hitX: sp.hitX,
+    hitY: sp.hitY,
+    length: round2(table.totalLength),
+    bendRatio: chordLen > 1e-4 ? round2(deflect / chordLen) : 0,
   };
 }
 
 /**
- * Helper for AI / programmatic curves with an explicit normalized bend in [-1, 1].
+ * Sanitizes any plan from network or AI using buildPlanFromAim so physics stay deterministic.
  */
-export function buildCurvePlan(action, p0, p2, normalizedBend, pitch) {
-  const safeAction = CURVE_LIMITS[action] !== undefined ? action : 'move';
-  const dx = p2.x - p0.x;
-  const dz = p2.z - p0.z;
-  const len = Math.hypot(dx, dz) || 1;
-  const nx = -dz / len;
-  const nz = dx / len;
-  const midX = (p0.x + p2.x) * 0.5;
-  const midZ = (p0.z + p2.z) * 0.5;
-  const maxDeflect = CURVE_LIMITS[safeAction] * len;
-  const deflect = clamp(normalizedBend, -1, 1) * maxDeflect;
-  const p1 = {
-    x: midX + nx * (deflect * 2),
-    z: midZ + nz * (deflect * 2),
-  };
-  return clampCurvePlan({ action: safeAction, p0, p1, p2 }, pitch);
+export function clampCurvePlan(plan, pitch) {
+  if (!plan || !plan.p0 || !plan.p2) return null;
+  const action = CURVE_LIMITS[plan.action] !== undefined ? plan.action : 'move';
+  return buildPlanFromAim(
+    plan.p0,
+    plan.p2,
+    action,
+    pitch,
+    plan.hitX !== undefined ? plan.hitX : 0,
+    plan.hitY !== undefined ? plan.hitY : 0
+  );
+}
+
+/**
+ * Evaluates accurate 3D trajectory points [{ x, y, z }] for live preview ribbons,
+ * matching both subtle horizontal Magnus curl and true vertical chip/loft height with bounce!
+ */
+export function sample3DTrajectory(plan, count = 24, outBuffer = null) {
+  const table = buildArcLengthTable(plan.p0, plan.p1, plan.p2, Math.max(20, count));
+  const isBallStrike = plan.action === 'shoot' || plan.action === 'pass';
+  const out = outBuffer || new Array(count + 1);
+
+  if (!isBallStrike) {
+    for (let i = 0; i <= count; i++) {
+      const f = i / count;
+      const s = table.sampleAtDistance(f * table.totalLength);
+      if (out[i]) {
+        out[i].x = s.x;
+        out[i].y = 0.14;
+        out[i].z = s.z;
+      } else {
+        out[i] = { x: s.x, y: 0.14, z: s.z };
+      }
+    }
+    return { points: out, totalLength: table.totalLength };
+  }
+
+  const params = computeBallLaunchParams(plan.action, table.totalLength, plan.hitX || 0, plan.hitY || 0);
+  const totalTime = table.totalLength / Math.max(4, params.speed * 0.94);
+  const dt = totalTime / count;
+
+  let y = PHYSICS.BALL_RADIUS;
+  let vy = params.vy;
+  let dist = 0;
+  let spd = params.speed;
+  let backspin = params.backspin;
+  const minSpd = plan.action === 'shoot' ? 9.5 : 5.5;
+
+  for (let i = 0; i <= count; i++) {
+    const s = table.sampleAtDistance(dist);
+    const drawY = Math.max(0.14, y * 0.96);
+    if (out[i]) {
+      out[i].x = s.x;
+      out[i].y = drawY;
+      out[i].z = s.z;
+    } else {
+      out[i] = { x: s.x, y: drawY, z: s.z };
+    }
+
+    if (i < count) {
+      dist = Math.min(table.totalLength, dist + spd * dt);
+      spd = Math.max(minSpd, spd * Math.exp(-0.28 * params.dragMult * dt));
+      vy -= PHYSICS.GRAVITY * dt;
+      y += vy * dt;
+      if (y <= PHYSICS.BALL_RADIUS) {
+        y = PHYSICS.BALL_RADIUS;
+        if (vy < -2.2) {
+          vy = -vy * PHYSICS.BALL_BOUNCE_Y;
+          if (backspin > 0) {
+            spd *= Math.max(0.55, 1 - PHYSICS.BACKSPIN_BOUNCE_BRAKE * backspin);
+            backspin *= 0.4;
+          }
+        } else {
+          vy = 0;
+        }
+      }
+    }
+  }
+
+  return { points: out, totalLength: table.totalLength, peakY: params.vy };
 }
 
 /**

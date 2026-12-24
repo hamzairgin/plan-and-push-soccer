@@ -8,7 +8,7 @@ import {
   TEAM_COLORS,
   getMaxRangeForAction,
 } from './constants.js';
-import { buildArcLengthTable, clamp } from './math.js';
+import { buildArcLengthTable, clamp, sample3DTrajectory } from './math.js';
 
 function createPitchTexture(pitch) {
   const w = 1024;
@@ -213,7 +213,8 @@ export class GameRenderer {
     this.canvas = canvas;
     this.labelLayer = labelLayer;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.graphicsMode = 'high';
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -264,11 +265,19 @@ export class GameRenderer {
     this._setupBall();
     this._setupSelectionRings();
     this._setupBallTrail();
+    this._initArrowPool(10);
     this._loadStadiumModel();
 
     this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this.raycaster = new THREE.Raycaster();
     this.prevBallPos = new THREE.Vector3(0, PHYSICS.BALL_RADIUS, 0);
+    this._tmpUp = new THREE.Vector3(0, 1, 0);
+    this._tmpDir = new THREE.Vector3();
+    this._tmpNdc = new THREE.Vector2();
+    this._tmpHit = new THREE.Vector3();
+    this._tmpProj = new THREE.Vector3();
+    this._tmpCamDir = new THREE.Vector3();
+    this._tmpToTarget = new THREE.Vector3();
 
     this.time = 0;
     this.handleResize();
@@ -822,14 +831,37 @@ export class GameRenderer {
 
   screenToGround(clientX, clientY) {
     const rect = this.canvas.getBoundingClientRect();
-    const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
-    const ny = -((clientY - rect.top) / rect.height) * 2 + 1;
-    this.raycaster.setFromCamera(new THREE.Vector2(nx, ny), this.camera);
-    const hit = new THREE.Vector3();
-    if (this.raycaster.ray.intersectPlane(this.groundPlane, hit)) {
-      return { x: hit.x, z: hit.z };
+    this._tmpNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(this._tmpNdc, this.camera);
+    if (this.raycaster.ray.intersectPlane(this.groundPlane, this._tmpHit)) {
+      return { x: this._tmpHit.x, z: this._tmpHit.z };
     }
     return null;
+  }
+
+  setGraphicsMode(mode) {
+    this.graphicsMode = mode === 'low' ? 'low' : 'high';
+    const isLow = this.graphicsMode === 'low';
+    this.renderer.setPixelRatio(isLow ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.shadowMap.enabled = !isLow;
+    if (this.sunLight) {
+      this.sunLight.castShadow = !isLow;
+    }
+    this.cloudsGroup.visible = !isLow;
+    if (this.stadiumRoot) {
+      this.stadiumRoot.traverse((obj) => {
+        if (obj.isMesh) obj.receiveShadow = !isLow;
+      });
+    }
+    this.handleResize();
+    return this.graphicsMode;
+  }
+
+  toggleGraphicsMode() {
+    return this.setGraphicsMode(this.graphicsMode === 'high' ? 'low' : 'high');
   }
 
   _createToyPlayerMesh(player) {
@@ -938,8 +970,83 @@ export class GameRenderer {
     return group;
   }
 
-  _buildTrajectoryArrow(plan, isLocalHuman, isPreview = false) {
-    const group = new THREE.Group();
+  // Zero-GC pooled 3D trajectory arrow rigs (supports horizontal curl + true 3D vertical chip/loft height!)
+  _initArrowPool(poolSize = 10) {
+    this.arrowSegments = 24;
+    this.arrowBeadCount = 6;
+    this.arrowPool = [];
+
+    const headGeo = new THREE.ConeGeometry(0.32, 0.72, 10);
+    const beadGeo = new THREE.SphereGeometry(0.16, 8, 6);
+    const beadMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    const segCount = this.arrowSegments + 1;
+    const indices = [];
+    for (let i = 0; i < this.arrowSegments; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+
+    for (let i = 0; i < poolSize; i++) {
+      const group = new THREE.Group();
+      group.visible = false;
+
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xff5a36,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+
+      // Flat ribbon strip (2 vertices per sample) updated in-place — zero allocation on drag!
+      const positions = new Float32Array(segCount * 2 * 3);
+      const ribbonGeo = new THREE.BufferGeometry();
+      ribbonGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      ribbonGeo.setIndex(indices);
+      const ribbonMesh = new THREE.Mesh(ribbonGeo, mat);
+      ribbonMesh.frustumCulled = false;
+      group.add(ribbonMesh);
+
+      const headMesh = new THREE.Mesh(headGeo, mat);
+      group.add(headMesh);
+
+      const beads = [];
+      for (let b = 0; b < this.arrowBeadCount; b++) {
+        const bm = new THREE.Mesh(beadGeo, beadMat);
+        bm.visible = false;
+        group.add(bm);
+        beads.push(bm);
+      }
+
+      // Reusable sample point buffer for sample3DTrajectory
+      const ptBuf = new Array(segCount);
+      for (let k = 0; k < segCount; k++) ptBuf[k] = { x: 0, y: 0, z: 0 };
+
+      this.arrowsGroup.add(group);
+      this.arrowPool.push({
+        group,
+        mat,
+        ribbonMesh,
+        ribbonGeo,
+        positions,
+        headMesh,
+        beads,
+        ptBuf,
+        key: '',
+        totalLen: 0,
+      });
+    }
+  }
+
+  _updateArrowRig(rig, plan, isLocalHuman) {
     const color =
       plan.action === 'shoot'
         ? ACTION_COLORS.shoot
@@ -951,59 +1058,73 @@ export class GameRenderer {
               ? 0x00f0ff
               : 0xffffff;
 
-    const table = buildArcLengthTable(plan.p0, plan.p1, plan.p2, 28);
-    const isShoot = plan.action === 'shoot';
-    const baseY = isLocalHuman ? 0.14 : 0.1;
-    const pts = [];
-    const poly = table.getPolyline(24);
-    for (let i = 0; i < poly.length; i++) {
-      const frac = i / (poly.length - 1);
-      const loft = isShoot ? Math.sin(frac * Math.PI) * 0.42 : 0;
-      pts.push(new THREE.Vector3(poly[i].x, baseY + loft, poly[i].z));
+    const key = `${plan.action}|${plan.p0.x.toFixed(2)},${plan.p0.z.toFixed(2)}|${plan.p2.x.toFixed(2)},${plan.p2.z.toFixed(2)}|${(plan.hitX || 0).toFixed(2)},${(plan.hitY || 0).toFixed(2)}|${isLocalHuman ? 1 : 0}`;
+    if (rig.key !== key) {
+      rig.key = key;
+      rig.mat.color.setHex(color);
+      rig.mat.opacity = isLocalHuman ? 0.94 : 0.65;
+
+      const sampled = sample3DTrajectory(plan, this.arrowSegments, rig.ptBuf);
+      const pts = sampled.points;
+      rig.totalLen = sampled.totalLength;
+      const halfW = isLocalHuman ? (plan.action === 'shoot' ? 0.2 : 0.16) : 0.11;
+      const posArr = rig.positions;
+
+      for (let i = 0; i <= this.arrowSegments; i++) {
+        const p = pts[i];
+        const prev = i > 0 ? pts[i - 1] : p;
+        const next = i < this.arrowSegments ? pts[i + 1] : p;
+        const tx = next.x - prev.x;
+        const tz = next.z - prev.z;
+        const tLen = Math.hypot(tx, tz) || 1;
+        const nx = -tz / tLen;
+        const nz = tx / tLen;
+        const idx = i * 6;
+        posArr[idx] = p.x + nx * halfW;
+        posArr[idx + 1] = p.y;
+        posArr[idx + 2] = p.z + nz * halfW;
+        posArr[idx + 3] = p.x - nx * halfW;
+        posArr[idx + 4] = p.y;
+        posArr[idx + 5] = p.z - nz * halfW;
+      }
+      rig.ribbonGeo.attributes.position.needsUpdate = true;
+
+      const end = pts[this.arrowSegments];
+      const prev = pts[this.arrowSegments - 1];
+      this._tmpDir.set(end.x - prev.x, end.y - prev.y, end.z - prev.z);
+      if (this._tmpDir.lengthSq() < 1e-6) this._tmpDir.set(1, 0, 0);
+      this._tmpDir.normalize();
+      rig.headMesh.position.set(end.x, end.y + 0.04, end.z);
+      rig.headMesh.quaternion.setFromUnitVectors(this._tmpUp, this._tmpDir);
+      const headScale = isLocalHuman ? 1.0 : 0.72;
+      rig.headMesh.scale.setScalar(headScale);
     }
-    const curve = new THREE.CatmullRomCurve3(pts);
 
-    const radius = isLocalHuman ? (isShoot ? 0.15 : 0.12) : 0.085;
-    const opacity = isLocalHuman ? (isPreview ? 0.96 : 0.9) : 0.62;
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-    });
-
-    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 26, radius, 8, false), mat);
-    group.add(tube);
-
-    // Arrowhead cone at tip
-    const endSample = table.sampleAtDistance(table.totalLength);
-    const head = new THREE.Mesh(new THREE.ConeGeometry(radius * 2.55, radius * 5.2, 10), mat);
-    head.position.set(endSample.x, baseY + 0.03, endSample.z);
-    const dir = new THREE.Vector3(endSample.tx, 0, endSample.tz).normalize();
-    head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    group.add(head);
-
-    // Moving bright bead markers along curve
-    const beadCount = Math.max(2, Math.floor(table.totalLength / 1.9));
-    const beadGeo = new THREE.SphereGeometry(radius * (isLocalHuman ? 1.4 : 1.15), 8, 6);
-    for (let i = 1; i < beadCount; i++) {
-      const f = (i / beadCount + (this.time * 0.55) % 1) % 1;
-      const p = table.sampleAtDistance(f * table.totalLength);
-      const loft = isShoot ? Math.sin(f * Math.PI) * 0.42 : 0;
-      const bead = new THREE.Mesh(
-        beadGeo,
-        new THREE.MeshBasicMaterial({
-          color: 0xffffff,
-          transparent: true,
-          opacity: isLocalHuman ? 0.92 : 0.65,
-          depthWrite: false,
-        })
+    // Animate beads smoothly along cached 3D trajectory points (zero allocation!)
+    const activeBeads = Math.min(this.arrowBeadCount, Math.max(2, Math.floor(rig.totalLen / 2.2)));
+    const phase = (this.time * 0.55) % 1;
+    const pts = rig.ptBuf;
+    const bScale = isLocalHuman ? 0.95 : 0.65;
+    for (let b = 0; b < this.arrowBeadCount; b++) {
+      const bm = rig.beads[b];
+      if (b >= activeBeads) {
+        bm.visible = false;
+        continue;
+      }
+      bm.visible = true;
+      const f = ((b / activeBeads) + phase) % 1;
+      const fi = f * this.arrowSegments;
+      const i0 = Math.floor(fi);
+      const i1 = Math.min(this.arrowSegments, i0 + 1);
+      const alpha = fi - i0;
+      bm.position.set(
+        pts[i0].x + (pts[i1].x - pts[i0].x) * alpha,
+        pts[i0].y + (pts[i1].y - pts[i0].y) * alpha + 0.04,
+        pts[i0].z + (pts[i1].z - pts[i0].z) * alpha
       );
-      bead.position.set(p.x, baseY + loft + 0.02, p.z);
-      group.add(bead);
+      bm.scale.setScalar(bScale);
     }
-
-    return group;
+    rig.group.visible = true;
   }
 
   addShake(amount) {
@@ -1195,10 +1316,8 @@ export class GameRenderer {
       this.carrierHalo.visible = false;
     }
 
-    // Rebuild trajectory arrows during PLAN
-    while (this.arrowsGroup.children.length > 0) {
-      this.arrowsGroup.remove(this.arrowsGroup.children[0]);
-    }
+    // Update pooled trajectory arrows during PLAN (zero GC allocation!)
+    let poolIdx = 0;
     this.destMarker.visible = false;
 
     if (mode === 'match' && snapshot.phase === 'plan') {
@@ -1206,15 +1325,17 @@ export class GameRenderer {
       for (const p of snapshot.players) {
         if (!p.plan || p.id === localPlayerId) continue;
         if (localPlayer && p.team !== localPlayer.team) continue;
-        const arr = this._buildTrajectoryArrow(p.plan, false, false);
-        this.arrowsGroup.add(arr);
+        if (poolIdx < this.arrowPool.length) {
+          this._updateArrowRig(this.arrowPool[poolIdx++], p.plan, false);
+        }
       }
 
       // Draw local player's active preview or locked plan prominently on top
       const shownPlan = previewPlan || (localPlayer ? localPlayer.plan : null);
       if (shownPlan && localPlayer && localPlayer.role === 'outfield') {
-        const arr = this._buildTrajectoryArrow(shownPlan, true, Boolean(previewPlan));
-        this.arrowsGroup.add(arr);
+        if (poolIdx < this.arrowPool.length) {
+          this._updateArrowRig(this.arrowPool[poolIdx++], shownPlan, true);
+        }
 
         const dColor =
           shownPlan.action === 'shoot'
@@ -1229,6 +1350,10 @@ export class GameRenderer {
         this.destMarker.scale.setScalar(1 + Math.sin(this.time * 8.0) * 0.16);
         this.destMarker.material.color.setHex(dColor);
       }
+    }
+
+    for (let i = poolIdx; i < this.arrowPool.length; i++) {
+      this.arrowPool[i].group.visible = false;
     }
 
     // Update particles
@@ -1275,11 +1400,11 @@ export class GameRenderer {
     const w = window.innerWidth;
     const h = window.innerHeight;
     const seen = new Set();
-    const v = new THREE.Vector3();
+    const v = this._tmpProj;
 
-    const camDir = new THREE.Vector3();
+    const camDir = this._tmpCamDir;
     this.camera.getWorldDirection(camDir);
-    const toTarget = new THREE.Vector3();
+    const toTarget = this._tmpToTarget;
 
     for (const p of snapshot.players) {
       seen.add(p.id);
