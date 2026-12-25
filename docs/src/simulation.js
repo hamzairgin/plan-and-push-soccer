@@ -716,7 +716,13 @@ export class MatchSimulation {
   _launchBallCurve(player, plan, eventType = null) {
     const table = buildArcLengthTable(plan.p0, plan.p1, plan.p2, 36);
     const isShoot = plan.action === 'shoot' || plan.action === 'first_time_shot';
-    const lp = computeBallLaunchParams(plan.action, table.totalLength, plan.hitX || 0, plan.hitY || 0);
+    const lp = computeBallLaunchParams(
+      plan.action,
+      table.totalLength,
+      plan.hitX || 0,
+      plan.hitY || 0,
+      !isShoot ? (plan.passSpeed || null) : null
+    );
 
     const startSample = table.sampleAtDistance(0.1);
     this.ball.ownerId = null;
@@ -2147,76 +2153,117 @@ export class MatchSimulation {
 
     for (const mate of mates) {
       const isFtsReady = mate.plan?.action === 'first_time_shot';
-      // Exception: pass directly to stationary foot if receiver armed Gelişine Şut;
-      // otherwise velocity-match lead passes (halfway 45%–54% on long runs >= 4.0 so slower passes arrive cleanly mid-run!)
-      let leadX = mate.x + attackDir * 1.5;
-      let leadZ = mate.z;
-      if (isFtsReady) {
-        leadX = mate.x;
-        leadZ = mate.z;
-      } else if (mate.plan?.p2) {
-        const runDist = dist2D(mate.x, mate.z, mate.plan.p2.x, mate.plan.p2.z);
-        const leadFrac =
-          runDist >= 4.0
-            ? clamp(0.54 - (runDist - 4.0) * 0.02, 0.45, 0.54)
-            : clamp(0.68 - runDist * 0.04, 0.52, 0.68);
-        leadX = lerp(mate.x, mate.plan.p2.x, leadFrac);
-        leadZ = lerp(mate.z, mate.plan.p2.z, leadFrac);
-      }
-      const target = {
-        x: clamp(leadX, -this.pitch.halfL + 1.8, this.pitch.halfL - 1.8),
-        z: clamp(leadZ, -this.pitch.halfW + 1.5, this.pitch.halfW - 1.5),
-      };
-      const passDist = dist2D(bot.x, bot.z, target.x, target.z);
-      if (passDist < 2.2 || passDist > PHYSICS.MAX_PASS_RANGE * 0.94) continue;
-
-      const receiverAngleBonus =
-        goalAngleDeg < 22 ? Math.max(0, (computeGoalAngleDeg(target.x, target.z, goalX, this.pitch.goalHalfW) - 18) * 0.14) : 0;
-      const roleBonus =
+      const receiverAngleBase = (tx, tz) =>
+        goalAngleDeg < 22 ? Math.max(0, (computeGoalAngleDeg(tx, tz, goalX, this.pitch.goalHalfW) - 18) * 0.14) : 0;
+      const roleBase =
         (isFtsReady ? 3.2 : 0) +
-        receiverAngleBonus +
         (mate.aiRole === 'runner' || mate.aiRole === 'hybrid_4v4'
           ? 1.4
           : mate.aiRole === 'support' || mate.aiRole === 'hybrid_3v3'
             ? 1.0
             : -0.5);
 
-      for (const [hx, hy] of [[0, 0], [0.58, 0], [-0.58, 0], [0, -0.74]]) {
-        const plan = buildPlanFromAim({ x: bot.x, z: bot.z }, target, 'pass', this.pitch, hx, hy);
-        if (!plan) continue;
-        const isChip = hy <= -0.5;
-        let blocked = false;
-        let minOppClear = 99;
-        for (const opp of opps) {
-          if (opp.role === 'gk') continue;
-          const dCurve = minDistToCurve(plan, opp.x, opp.z, 14);
-          if (!isChip && dCurve < 1.82) {
-            // Hard-reject passes routed through an opponent standing in the lane!
-            blocked = true;
-            break;
-          }
-          if (
-            isChip &&
-            (dist2D(bot.x, bot.z, opp.x, opp.z) < 1.65 || dist2D(target.x, target.z, opp.x, opp.z) < 1.55)
-          ) {
-            blocked = true;
-            break;
-          }
-          minOppClear = Math.min(minOppClear, isChip ? 4.2 : dCurve);
+      // Build physics-calibrated rendezvous candidate fractions:
+      // - FTS ready inside box: pass directly to stationary foot
+      // - Short/medium runs (<= 5.0): aim directly at planned endpoint (92%–100%)
+      // - Long runs (> 5.0): sample from 100% down toward 68% (56% fallback ONLY if far segment blocked)
+      let candidates = [];
+      if (isFtsReady) {
+        candidates.push({ f: 0, runDist: 0, vPlayer: 1, x: mate.x, z: mate.z, fallback: false });
+      } else if (mate.plan?.p2) {
+        const runDist = dist2D(mate.x, mate.z, mate.plan.p2.x, mate.plan.p2.z);
+        const baseSpd = mate.plan.action === 'dribble' ? PHYSICS.PLAYER_DRIBBLE_SPEED : PHYSICS.PLAYER_RUN_SPEED;
+        const idealSpd = runDist / Math.max(0.85, TIMINGS.EXEC_DURATION * 0.68);
+        const vPlayer = clamp(Math.max(baseSpd * 0.72, idealSpd), baseSpd * 0.55, baseSpd * 1.48);
+        const fracs = runDist <= 5.0 ? [1.0, 0.92] : [1.0, 0.92, 0.84, 0.76, 0.68, 0.56];
+        for (const f of fracs) {
+          candidates.push({
+            f,
+            runDist,
+            vPlayer,
+            x: lerp(mate.x, mate.plan.p2.x, f),
+            z: lerp(mate.z, mate.plan.p2.z, f),
+            fallback: f < 0.65,
+          });
         }
-        if (blocked) continue;
+      } else {
+        candidates.push({ f: 1.0, runDist: 1.5, vPlayer: PHYSICS.PLAYER_RUN_SPEED * 0.8, x: mate.x + attackDir * 1.5, z: mate.z, fallback: false });
+      }
 
-        const progress = (target.x - bot.x) * attackDir;
-        const narrowUrgency = goalAngleDeg < 22 ? 2.8 : 0;
-        const score =
-          minOppClear * 2.0 +
-          progress * 0.5 +
-          roleBonus +
-          narrowUrgency +
-          (pressureDist < 4.0 ? 2.8 : -0.4);
-        if (score > bestPassScore) {
-          bestPassScore = score;
-          bestPass = plan;
+      let foundUnblockedPrimary = false;
+      for (const cand of candidates) {
+        // Only fall back behind 65% if every far segment was blocked by an opponent
+        if (cand.fallback && foundUnblockedPrimary) continue;
+
+        const target = {
+          x: clamp(cand.x, -this.pitch.halfL + 1.8, this.pitch.halfL - 1.8),
+          z: clamp(cand.z, -this.pitch.halfW + 1.5, this.pitch.halfW - 1.5),
+        };
+        const passDist = dist2D(bot.x, bot.z, target.x, target.z);
+        if (passDist < 2.2 || passDist > PHYSICS.MAX_PASS_RANGE * 0.94) continue;
+
+        // Calibrate ball launch speed so ball decelerates cleanly into the receiver's stride at rendezvous
+        const tPlayer = isFtsReady ? passDist / PHYSICS.PASS_MAX_SPEED : (cand.f * cand.runDist) / Math.max(2.0, cand.vPlayer);
+        const calibratedSpeed = isFtsReady
+          ? null
+          : clamp((passDist / Math.max(0.28, tPlayer)) / 0.88, 5.0, PHYSICS.PASS_MAX_SPEED);
+        const effectiveAvgSpeed = calibratedSpeed ? calibratedSpeed * 0.88 : PHYSICS.PASS_MAX_SPEED * 0.8;
+        const tBall = passDist / Math.max(4.4, effectiveAvgSpeed);
+        const timeErr = isFtsReady ? 0 : Math.abs(tBall - tPlayer);
+
+        const roleBonus = roleBase + receiverAngleBase(target.x, target.z);
+
+        for (const [hx, hy] of [[0, 0], [0.58, 0], [-0.58, 0], [0, -0.74]]) {
+          const plan = buildPlanFromAim(
+            { x: bot.x, z: bot.z },
+            target,
+            'pass',
+            this.pitch,
+            hx,
+            hy,
+            calibratedSpeed
+          );
+          if (!plan) continue;
+          const isChip = hy <= -0.5;
+          let blocked = false;
+          let minOppClear = 99;
+          for (const opp of opps) {
+            if (opp.role === 'gk') continue;
+            const dCurve = minDistToCurve(plan, opp.x, opp.z, 14);
+            if (!isChip && dCurve < 1.82) {
+              // Hard-reject passes routed through an opponent standing in the lane!
+              blocked = true;
+              break;
+            }
+            if (
+              isChip &&
+              (dist2D(bot.x, bot.z, opp.x, opp.z) < 1.65 || dist2D(target.x, target.z, opp.x, opp.z) < 1.55)
+            ) {
+              blocked = true;
+              break;
+            }
+            minOppClear = Math.min(minOppClear, isChip ? 4.2 : dCurve);
+          }
+          if (blocked) continue;
+          if (!cand.fallback) foundUnblockedPrimary = true;
+
+          const progress = (target.x - bot.x) * attackDir;
+          const narrowUrgency = goalAngleDeg < 22 ? 2.8 : 0;
+          const leadBonus = isFtsReady ? 0 : (cand.f - 0.5) * 3.8;
+          const fallbackPenalty = cand.fallback ? 3.0 : 0;
+          const score =
+            minOppClear * 2.0 +
+            progress * 0.5 +
+            roleBonus +
+            narrowUrgency +
+            leadBonus -
+            timeErr * 1.45 -
+            fallbackPenalty +
+            (pressureDist < 4.0 ? 2.8 : -0.4);
+          if (score > bestPassScore) {
+            bestPassScore = score;
+            bestPass = plan;
+          }
         }
       }
     }
@@ -2262,7 +2309,7 @@ export class MatchSimulation {
           round2(p.x),
           round2(p.z),
           round2(p.facing),
-          pl ? [pl.action, round2(pl.p2.x), round2(pl.p2.z), round2(pl.hitX || 0), round2(pl.hitY || 0)] : null,
+          pl ? [pl.action, round2(pl.p2.x), round2(pl.p2.z), round2(pl.hitX || 0), round2(pl.hitY || 0), pl.passSpeed ? round2(pl.passSpeed) : 0] : null,
         ];
       }),
     };
@@ -2293,7 +2340,15 @@ export class MatchSimulation {
       p.curveActive = false;
       p.curveTable = null;
       p.plan = row[4]
-        ? buildPlanFromAim({ x: p.x, z: p.z }, { x: row[4][1], z: row[4][2] }, row[4][0], this.pitch, row[4][3], row[4][4])
+        ? buildPlanFromAim(
+            { x: p.x, z: p.z },
+            { x: row[4][1], z: row[4][2] },
+            row[4][0],
+            this.pitch,
+            row[4][3],
+            row[4][4],
+            row[4][5] || null
+          )
         : null;
     }
     // Launch exact deterministic PUSH! physics locally at 60 FPS!

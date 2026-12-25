@@ -98,8 +98,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at center, rgba(20, 60, 100, 0.14), rgba(15, 45, 80, 0.38));
-  backdrop-filter: blur(3px);
+  background: radial-gradient(circle at center, rgba(20, 60, 100, 0.24), rgba(15, 45, 80, 0.56));
   z-index: 20;
   padding: 16px;
 }
@@ -724,8 +723,7 @@ html, body {
   pointer-events: none;
   padding: 0;
   border-radius: 16px;
-  background: rgba(15, 28, 46, 0.86);
-  backdrop-filter: blur(8px);
+  background: rgba(15, 28, 46, 0.92);
   border: 2px solid transparent;
   box-shadow: 0 6px 18px rgba(10, 22, 40, 0.28);
   transition: max-width 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, padding 0.2s ease, border-color 0.2s ease;
@@ -838,8 +836,7 @@ html, body {
   width: 100%;
   pointer-events: auto;
   touch-action: none;
-  background: rgba(18, 30, 48, 0.88);
-  backdrop-filter: blur(8px);
+  background: rgba(18, 30, 48, 0.92);
   border: 3px solid rgba(255, 255, 255, 0.9);
   border-radius: 20px;
   padding: 8px 10px 7px;
@@ -1097,8 +1094,7 @@ html, body {
   padding: 5px 10px;
   border-radius: 20px;
   max-width: calc(100dvw - var(--hud-right-w) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 20px);
-  background: rgba(15, 28, 46, 0.8);
-  backdrop-filter: blur(8px);
+  background: rgba(15, 28, 46, 0.88);
   border: 2.5px solid rgba(255, 255, 255, 0.9);
   box-shadow: 0 6px 18px rgba(10, 22, 40, 0.32);
   z-index: 11;
@@ -1209,9 +1205,8 @@ html, body {
   max-width: 340px;
   padding: 28px 24px;
   border-radius: 26px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.16);
   border: 3px solid rgba(255, 255, 255, 0.55);
-  backdrop-filter: blur(10px);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
 }
 .rotate-phone-icon {
@@ -1337,8 +1332,7 @@ html, body {
   }
   .hud-top-left { top: max(5px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); }
   .scoreboard {
-    background: rgba(255, 255, 255, 0.84);
-    backdrop-filter: blur(8px);
+    background: rgba(255, 255, 255, 0.92);
     padding: 2px 7px;
     gap: 5px;
     border-width: 2px;
@@ -1360,8 +1354,7 @@ html, body {
     gap: 4px;
   }
   .strike-widget {
-    background: rgba(15, 28, 46, 0.8);
-    backdrop-filter: blur(8px);
+    background: rgba(15, 28, 46, 0.9);
     padding: 5px 7px 4px;
     gap: 3px;
     border-radius: 14px;
@@ -1374,8 +1367,7 @@ html, body {
   .strike-label { font-size: 8.5px; }
 
   .bar-group {
-    background: rgba(255, 255, 255, 0.82);
-    backdrop-filter: blur(8px);
+    background: rgba(255, 255, 255, 0.92);
     padding: 5px;
     gap: 4px;
     border-radius: 14px;
@@ -1956,5 +1948,122 @@ html, body {
   .kit-card-name { font-size: 9.5px; }
   .kit-bot-preview { font-size: 10.5px; padding: 3px 8px; }
   .stats-pill { font-size: 9.5px; padding: 1px 6px; }
-  .char-btn { font-size: 10px; padding: 3px 7px; }
+  .char-btn, .lb-btn { font-size: 10px; padding: 3px 7px; }
+}
+
+/* ========== GLOBAL LEADERBOARD ("🏆 Sıralama") ========== */
+.lb-btn {
+  border: 2px solid #f59f00;
+  background: linear-gradient(135deg, #ffd43b, #f59f00);
+  color: #2b2100;
+  font-size: 11px;
+  font-weight: 900;
+  padding: 4px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 0 #c97f00;
+}
+.lb-btn:hover { filter: brightness(1.05); }
+
+.lb-modal-card {
+  width: min(560px, 95vw);
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+}
+.lb-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.lb-tab {
+  border: 2.5px solid #d4e0ec;
+  background: #f4f8fc;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 900;
+  padding: 8px 10px;
+  border-radius: 12px;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #cedae6;
+}
+.lb-tab.active {
+  background: var(--blue);
+  color: #fff;
+  border-color: #fff;
+  box-shadow: 0 3px 0 var(--blue-dark);
+}
+.lb-status {
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: #5b7290;
+  padding: 14px 8px;
+}
+.lb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.lb-row {
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  background: #f6f9fc;
+  border: 2px solid #e1ebf5;
+  border-radius: 12px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 800;
+}
+.lb-row.is-me-row {
+  background: #e6fbff;
+  border-color: #00b8d9;
+  box-shadow: 0 2px 0 rgba(0, 184, 217, 0.28);
+}
+.lb-rank {
+  text-align: center;
+  font-weight: 950;
+  font-size: 14px;
+  color: var(--ink);
+}
+.lb-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 900;
+  color: var(--ink);
+}
+.lb-metrics {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.lb-stat-main {
+  background: var(--ink);
+  color: #fff;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 950;
+}
+.lb-stat-sub {
+  color: #5b7290;
+  font-weight: 800;
+}
+@media (max-height: 520px) {
+  .lb-modal-card { padding: 10px 14px; gap: 7px; max-height: 94dvh; }
+  .lb-tab { font-size: 11.5px; padding: 6px 8px; }
+  .lb-list { max-height: 225px; gap: 4px; }
+  .lb-row { padding: 5px 9px; font-size: 11.5px; }
+  .lb-metrics { font-size: 10.5px; gap: 5px; }
 }

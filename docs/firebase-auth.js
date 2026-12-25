@@ -19,6 +19,11 @@ import {
   runTransaction,
   serverTimestamp,
   increment,
+  collection,
+  query,
+  orderBy,
+  limit,
+  getDocs,
 } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
 import { validateUsername } from './profanity-filter.js';
 import { DEFAULT_APPEARANCE, sanitizeAppearance } from './src/kits.js';
@@ -397,45 +402,12 @@ export async function saveUserAppearance(rawAppearance) {
   }
 }
 
-export async function recordGoalStat(uid) {
+export async function commitCompletedMatchStats(uid, { goals = 0, assists = 0, won = false } = {}) {
   const user = auth.currentUser;
-  if (!user || user.isAnonymous || (uid && uid !== user.uid)) return;
-  try {
-    await updateDoc(doc(db, 'users', user.uid), {
-      'stats.goals': increment(1),
-      updatedAt: serverTimestamp(),
-    });
-    if (lastState.profile) {
-      const s = { ...(lastState.profile.stats || {}) };
-      s.goals = (Number(s.goals) || 0) + 1;
-      emitState({ ...lastState, profile: { ...lastState.profile, stats: s } });
-    }
-  } catch (err) {
-    console.warn('[Stats] goal increment skipped:', err?.code || err?.message);
-  }
-}
+  if (!user || user.isAnonymous || (uid && uid !== user.uid)) return { ok: false, skipped: true };
+  const safeGoals = Math.max(0, Math.round(Number(goals) || 0));
+  const safeAssists = Math.max(0, Math.round(Number(assists) || 0));
 
-export async function recordAssistStat(uid) {
-  const user = auth.currentUser;
-  if (!user || user.isAnonymous || (uid && uid !== user.uid)) return;
-  try {
-    await updateDoc(doc(db, 'users', user.uid), {
-      'stats.assists': increment(1),
-      updatedAt: serverTimestamp(),
-    });
-    if (lastState.profile) {
-      const s = { ...(lastState.profile.stats || {}) };
-      s.assists = (Number(s.assists) || 0) + 1;
-      emitState({ ...lastState, profile: { ...lastState.profile, stats: s } });
-    }
-  } catch (err) {
-    console.warn('[Stats] assist increment skipped:', err?.code || err?.message);
-  }
-}
-
-export async function recordMatchStat(uid, won) {
-  const user = auth.currentUser;
-  if (!user || user.isAnonymous || (uid && uid !== user.uid)) return;
   try {
     const patch = {
       'stats.matches': increment(1),
@@ -444,6 +416,9 @@ export async function recordMatchStat(uid, won) {
     };
     if (won) patch['stats.wins'] = increment(1);
     else patch['stats.losses'] = increment(1);
+    if (safeGoals > 0) patch['stats.goals'] = increment(safeGoals);
+    if (safeAssists > 0) patch['stats.assists'] = increment(safeAssists);
+
     await updateDoc(doc(db, 'users', user.uid), patch);
     if (lastState.profile) {
       const s = { ...(lastState.profile.stats || {}) };
@@ -451,10 +426,55 @@ export async function recordMatchStat(uid, won) {
       s.matchesPlayed = (Number(s.matchesPlayed) || 0) + 1;
       if (won) s.wins = (Number(s.wins) || 0) + 1;
       else s.losses = (Number(s.losses) || 0) + 1;
+      s.goals = (Number(s.goals) || 0) + safeGoals;
+      s.assists = (Number(s.assists) || 0) + safeAssists;
       emitState({ ...lastState, profile: { ...lastState.profile, stats: s } });
     }
+    return { ok: true };
   } catch (err) {
-    console.warn('[Stats] match increment skipped:', err?.code || err?.message);
+    console.warn('[Stats] commitCompletedMatchStats skipped:', err?.code || err?.message);
+    return { ok: false, error: err?.message };
+  }
+}
+
+export async function fetchLeaderboard(category = 'goals') {
+  const isAssists = category === 'assists';
+  const orderField = isAssists ? 'stats.assists' : 'stats.goals';
+  try {
+    // Single-field orderBy avoids manual Firestore composite indexes
+    const q = query(collection(db, 'users'), orderBy(orderField, 'desc'), limit(25));
+    const snap = await getDocs(q);
+    const rows = [];
+    snap.forEach((d) => {
+      const data = d.data() || {};
+      const uname = typeof data.username === 'string' ? data.username.trim() : '';
+      if (!uname || data.authProvider === 'anonymous') return;
+      const st = data.stats || {};
+      rows.push({
+        uid: data.uid || d.id,
+        username: uname,
+        goals: Number(st.goals) || 0,
+        assists: Number(st.assists) || 0,
+        matches: Number(st.matches ?? st.matchesPlayed) || 0,
+        wins: Number(st.wins) || 0,
+      });
+    });
+
+    rows.sort((a, b) => {
+      if (isAssists) {
+        if (b.assists !== a.assists) return b.assists - a.assists;
+        if (b.goals !== a.goals) return b.goals - a.goals;
+        return b.wins - a.wins;
+      }
+      if (b.goals !== a.goals) return b.goals - a.goals;
+      if (b.assists !== a.assists) return b.assists - a.assists;
+      return b.wins - a.wins;
+    });
+
+    return { ok: true, rows: rows.slice(0, 20) };
+  } catch (err) {
+    console.warn('[Leaderboard] fetch error:', err?.code || err?.message);
+    return { ok: false, error: 'Sıralama şu an yüklenemiyor. Lütfen daha sonra tekrar deneyin.', rows: [] };
   }
 }
 

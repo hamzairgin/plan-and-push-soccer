@@ -403,8 +403,8 @@ export class GameRenderer {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.graphicsMode = 'high';
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Real-time shadow maps completely disabled on all presets for locked high FPS
+    this.renderer.shadowMap.enabled = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
 
@@ -415,9 +415,10 @@ export class GameRenderer {
     };
     this.scene = new THREE.Scene();
     this.scene.background = this.skyTextures.sokak;
-    this.scene.fog = new THREE.Fog('#dcebf5', 110, 310);
+    this.scene.fog = new THREE.Fog('#dcebf5', 110, 260);
 
-    this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.5, 420);
+    // Tight near/far planes preserve maximum WebGL depth-buffer precision (zero Z-fighting!)
+    this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 1.0, 260);
     this.baseCamPos = new THREE.Vector3(0, 26, 23);
     this.baseCamTarget = new THREE.Vector3(0, 0, 1.0);
     this.shakeAmount = 0;
@@ -448,6 +449,9 @@ export class GameRenderer {
     this.crowdPegs = [];
     this.particles = [];
     this.currentPitchKey = null;
+    this._particleSphereGeo = new THREE.SphereGeometry(0.16, 6, 6);
+    this._particleConfettiGeo = new THREE.BoxGeometry(0.24, 0.08, 0.18);
+    this._particleMatCache = new Map();
 
     this._setupLights();
     this._setupClouds();
@@ -499,16 +503,6 @@ export class GameRenderer {
 
     const sun = new THREE.DirectionalLight('#fff8e6', 1.45);
     sun.position.set(16, 36, 22);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.near = 5;
-    sun.shadow.camera.far = 115;
-    const d = 28;
-    sun.shadow.camera.left = -d;
-    sun.shadow.camera.right = d;
-    sun.shadow.camera.top = d;
-    sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0005;
     this.sunLight = sun;
     this.scene.add(sun);
 
@@ -594,18 +588,21 @@ export class GameRenderer {
       metalness: 0.05,
     });
     this.ballMesh = new THREE.Mesh(new THREE.SphereGeometry(PHYSICS.BALL_RADIUS, 24, 18), ballMat);
-    this.ballMesh.castShadow = true;
     this.ballGroup.add(this.ballMesh);
     this.scene.add(this.ballGroup);
 
+    // Lightweight static unlit ground contact disc under the ball (zero shadow map cost)
     const shadowMat = new THREE.MeshBasicMaterial({
       map: this.shadowTex,
       transparent: true,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     this.ballShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3), shadowMat);
     this.ballShadow.rotation.x = -Math.PI / 2;
-    this.ballShadow.position.y = 0.025;
+    this.ballShadow.position.y = 0.036;
     this.scene.add(this.ballShadow);
   }
 
@@ -738,15 +735,7 @@ export class GameRenderer {
       this._buildSokakArena(pitch);
     }
 
-    // Update optimal framing camera & shadow frustum for this pitch size
-    if (this.sunLight) {
-      const sd = pitch.halfL + 14;
-      this.sunLight.shadow.camera.left = -sd;
-      this.sunLight.shadow.camera.right = sd;
-      this.sunLight.shadow.camera.top = sd;
-      this.sunLight.shadow.camera.bottom = -sd;
-      this.sunLight.shadow.camera.updateProjectionMatrix();
-    }
+    // Update optimal framing camera for this pitch size
     this._updateCameraFraming(pitch);
   }
 
@@ -773,7 +762,6 @@ export class GameRenderer {
 
     // Smooth curved 3D arc bar in front of the goal mouth
     const rod = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, 0.085, 8, false), rodMat);
-    rod.receiveShadow = true;
     this.pitchGroup.add(rod);
 
     // Subtle recessed flat turf ribbon directly underneath the curved arc track
@@ -786,10 +774,10 @@ export class GameRenderer {
       const a = evalGkArc(pitch, team, z);
       const idx = i * 6;
       positions[idx] = a.x + a.nx * halfW;
-      positions[idx + 1] = 0.018;
+      positions[idx + 1] = 0.028;
       positions[idx + 2] = a.z + a.nz * halfW;
       positions[idx + 3] = a.x - a.nx * halfW;
-      positions[idx + 4] = 0.018;
+      positions[idx + 4] = 0.028;
       positions[idx + 5] = a.z - a.nz * halfW;
       if (i < trackSegs) {
         const v0 = i * 2;
@@ -807,6 +795,9 @@ export class GameRenderer {
         opacity: style === 'chrome' ? 0.3 : 0.2,
         side: THREE.DoubleSide,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       })
     );
     this.pitchGroup.add(track);
@@ -834,18 +825,22 @@ export class GameRenderer {
         const yaw = sx * sz * (Math.PI / 4);
 
         if (arenaId === 'sokak') {
-          // Angled rubber tire bumper cushion + compact corner safety bollard
+          // Angled rubber tire bumper cushion + non-coplanar yellow safety stripe (zero Z-fighting!)
           const tireMat = new THREE.MeshStandardMaterial({ color: 0x22262c, roughness: 0.88 });
-          const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
-          const beam = new THREE.Mesh(new THREE.BoxGeometry(bevel * 1.44, 0.46, 0.44), tireMat);
-          beam.position.set(cx, 0.23, cz);
+          const stripeMat = new THREE.MeshStandardMaterial({
+            color: 0xf59e0b,
+            roughness: 0.45,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
+          });
+          const beam = new THREE.Mesh(new THREE.BoxGeometry(bevel * 1.44, 0.44, 0.44), tireMat);
+          beam.position.set(cx, 0.22, cz);
           beam.rotation.y = yaw;
-          beam.castShadow = true;
-          beam.receiveShadow = true;
           this.pitchGroup.add(beam);
 
-          const trim = new THREE.Mesh(new THREE.BoxGeometry(bevel * 1.38, 0.08, 0.48), stripeMat);
-          trim.position.set(cx, 0.42, cz);
+          const trim = new THREE.Mesh(new THREE.BoxGeometry(bevel * 1.38, 0.06, 0.48), stripeMat);
+          trim.position.set(cx, 0.47, cz);
           trim.rotation.y = yaw;
           this.pitchGroup.add(trim);
         } else if (arenaId === 'halisaha') {
@@ -855,15 +850,13 @@ export class GameRenderer {
             roughness: 0.38,
           });
           const baseMat = new THREE.MeshStandardMaterial({ color: 0x1c2735, roughness: 0.55 });
-          const pad = new THREE.Mesh(new THREE.BoxGeometry(bevel * 1.48, 0.62, 0.44), padMat);
-          pad.position.set(cx, 0.31, cz);
+          const pad = new THREE.Mesh(new THREE.BoxGeometry(bevel * 1.48, 0.60, 0.44), padMat);
+          pad.position.set(cx, 0.30, cz);
           pad.rotation.y = yaw;
-          pad.castShadow = true;
-          pad.receiveShadow = true;
           this.pitchGroup.add(pad);
 
-          const cap = new THREE.Mesh(new THREE.BoxGeometry(bevel * 1.48, 0.14, 0.48), baseMat);
-          cap.position.set(cx, 0.64, cz);
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(bevel * 1.48, 0.12, 0.48), baseMat);
+          cap.position.set(cx, 0.66, cz);
           cap.rotation.y = yaw;
           this.pitchGroup.add(cap);
         } else {
@@ -873,8 +866,6 @@ export class GameRenderer {
           log.rotation.z = Math.PI / 2;
           log.rotation.y = yaw;
           log.position.set(cx, 0.25, cz);
-          log.castShadow = true;
-          log.receiveShadow = true;
           this.pitchGroup.add(log);
 
           const rock = new THREE.Mesh(
@@ -902,17 +893,16 @@ export class GameRenderer {
       new THREE.MeshStandardMaterial({ map: createAsphaltTexture(pitch), roughness: 0.9, metalness: 0.04 })
     );
     streetSurface.rotation.x = -Math.PI / 2;
-    streetSurface.receiveShadow = true;
+    streetSurface.position.y = 0.0;
     this.pitchGroup.add(streetSurface);
 
-    // Wide open asphalt run-off extending cleanly behind both stone goals (~28% pitch length per end!)
+    // Wide open asphalt run-off extending cleanly behind both stone goals (dropped well below y=0!)
     const totalStreetL = L + runoff * 2 + 12;
     const outerAsphalt = new THREE.Mesh(
       new THREE.BoxGeometry(totalStreetL, 1.4, W + 44),
       new THREE.MeshStandardMaterial({ color: 0x383d45, roughness: 0.94 })
     );
-    outerAsphalt.position.y = -0.71;
-    outerAsphalt.receiveShadow = true;
+    outerAsphalt.position.y = -0.82;
     this.pitchGroup.add(outerAsphalt);
 
     // Subtle concrete sidewalks & curbs ONLY behind the top & bottom parked car rows
@@ -921,12 +911,10 @@ export class GameRenderer {
     for (const sz of [-1, 1]) {
       const curb = new THREE.Mesh(new THREE.BoxGeometry(totalStreetL - 2, 0.22, 0.45), curbMat);
       curb.position.set(0, 0.11, sz * (pitch.halfW + 2.35));
-      curb.receiveShadow = true;
       this.pitchGroup.add(curb);
 
       const walk = new THREE.Mesh(new THREE.BoxGeometry(totalStreetL + 2, 0.18, 4.2), sidewalkMat);
       walk.position.set(0, 0.09, sz * (pitch.halfW + 4.6));
-      walk.receiveShadow = true;
       this.pitchGroup.add(walk);
     }
 
@@ -936,7 +924,6 @@ export class GameRenderer {
       const outerX = sx * (pitch.halfL + runoff + 0.35);
       const endCurb = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.34, W + 4.2), curbMat);
       endCurb.position.set(outerX, 0.17, 0);
-      endCurb.receiveShadow = true;
       this.pitchGroup.add(endCurb);
       for (let bi = -2; bi <= 2; bi++) {
         const bol = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.72, 8), bollardMat);
@@ -1030,12 +1017,20 @@ export class GameRenderer {
 
     const stoneMatA = new THREE.MeshStandardMaterial({ color: 0x8d959e, roughness: 0.92, flatShading: true });
     const stoneMatB = new THREE.MeshStandardMaterial({ color: 0x767e87, roughness: 0.95, flatShading: true });
-    const chalkMat = new THREE.MeshBasicMaterial({ color: teamColor, transparent: true, opacity: 0.42 });
+    const chalkMat = new THREE.MeshBasicMaterial({
+      color: teamColor,
+      transparent: true,
+      opacity: 0.46,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
 
-    // Subtle chalk goal-line dashes directly on asphalt between the two stones
+    // Subtle chalk goal-line dashes directly above asphalt between the two stones (zero Z-fighting)
     const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.16, gHalfW * 2 - 0.5), chalkMat);
     strip.rotation.x = -Math.PI / 2;
-    strip.position.set(gx, 0.015, 0);
+    strip.position.set(gx, 0.036, 0);
     this.pitchGroup.add(strip);
 
     for (const sz of [-1, 1]) {
@@ -1045,21 +1040,18 @@ export class GameRenderer {
       rock.scale.set(1.05, 0.82, 1.18);
       rock.position.y = 0.3;
       rock.rotation.set(rng() * 0.4, rng() * Math.PI, rng() * 0.35);
-      rock.castShadow = true;
-      rock.receiveShadow = true;
       rockGroup.add(rock);
 
       // Smaller secondary pebble tucked beside main stone
       const pebble = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), stoneMatA);
       pebble.scale.set(1.1, 0.72, 0.95);
       pebble.position.set(signX * 0.24, 0.14, sz * 0.32);
-      pebble.castShadow = true;
       rockGroup.add(pebble);
 
       // Team color chalk ring under the rock for instant Blue/Red readability
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.46, 0.64, 16), chalkMat);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.018;
+      ring.position.y = 0.044;
       rockGroup.add(ring);
 
       rockGroup.position.set(gx, 0, sz * gHalfW);
@@ -1081,15 +1073,12 @@ export class GameRenderer {
     // Main chassis
     const body = new THREE.Mesh(new THREE.BoxGeometry(length, 0.56 * hScale, width), bodyMat);
     body.position.y = 0.5 * hScale;
-    body.castShadow = true;
-    body.receiveShadow = true;
     car.add(body);
 
     // Cabin / greenhouse
     const cabinLen = length * 0.54;
     const cabin = new THREE.Mesh(new THREE.BoxGeometry(cabinLen, 0.46 * hScale, width * 0.86), bodyMat);
     cabin.position.set(-length * 0.06, 0.96 * hScale, 0);
-    cabin.castShadow = true;
     car.add(cabin);
 
     // Windshield band
@@ -1137,16 +1126,15 @@ export class GameRenderer {
       new THREE.MeshStandardMaterial({ map: createPitchTexture(pitch), roughness: 0.82, metalness: 0.0 })
     );
     turf.rotation.x = -Math.PI / 2;
-    turf.receiveShadow = true;
+    turf.position.y = 0.0;
     this.pitchGroup.add(turf);
 
-    // Dark surrounding paved apron
+    // Dark surrounding paved apron (dropped well below y=0)
     const apron = new THREE.Mesh(
       new THREE.BoxGeometry(L + 28, 1.4, W + 32),
       new THREE.MeshStandardMaterial({ color: 0x202c3a, roughness: 0.9 })
     );
-    apron.position.y = -0.71;
-    apron.receiveShadow = true;
+    apron.position.y = -0.82;
     this.pitchGroup.add(apron);
 
     // 2. Chain-link wire cage enclosure + kickboard base + metal posts
@@ -1178,16 +1166,14 @@ export class GameRenderer {
 
       const kick = new THREE.Mesh(new THREE.BoxGeometry(L + wallThick * 2, kickH, wallThick), kickMat);
       kick.position.set(0, kickH * 0.5, zPos);
-      kick.castShadow = !isNear;
-      kick.receiveShadow = true;
       this.pitchGroup.add(kick);
 
-      // Team trim strip along kickboard top
+      // Team trim strip cleanly above kickboard top (zero coplanar flicker)
       const trimL = new THREE.Mesh(new THREE.BoxGeometry(L * 0.5, 0.14, wallThick + 0.06), blueRailMat);
-      trimL.position.set(-L * 0.25, kickH + 0.05, zPos);
+      trimL.position.set(-L * 0.25, kickH + 0.08, zPos);
       this.pitchGroup.add(trimL);
       const trimR = new THREE.Mesh(new THREE.BoxGeometry(L * 0.5, 0.14, wallThick + 0.06), redRailMat);
-      trimR.position.set(L * 0.25, kickH + 0.05, zPos);
+      trimR.position.set(L * 0.25, kickH + 0.08, zPos);
       this.pitchGroup.add(trimR);
 
       const wire = new THREE.Mesh(
@@ -1225,11 +1211,10 @@ export class GameRenderer {
         const zCenter = sz * (pitch.goalHalfW + endSegLen * 0.5);
         const kick = new THREE.Mesh(new THREE.BoxGeometry(wallThick, kickH, endSegLen), kickMat);
         kick.position.set(xPos, kickH * 0.5, zCenter);
-        kick.castShadow = true;
         this.pitchGroup.add(kick);
 
         const cap = new THREE.Mesh(new THREE.BoxGeometry(wallThick + 0.06, 0.14, endSegLen), railMat);
-        cap.position.set(xPos, kickH + 0.05, zCenter);
+        cap.position.set(xPos, kickH + 0.08, zCenter);
         this.pitchGroup.add(cap);
 
         const wire = new THREE.Mesh(
@@ -1286,16 +1271,15 @@ export class GameRenderer {
       new THREE.MeshStandardMaterial({ map: createForestGrassTexture(pitch), roughness: 0.9, metalness: 0.0 })
     );
     grass.rotation.x = -Math.PI / 2;
-    grass.receiveShadow = true;
+    grass.position.y = 0.0;
     this.pitchGroup.add(grass);
 
-    // Wide forest clearing meadow floor
+    // Wide forest clearing meadow floor (dropped well below y=0)
     const clearing = new THREE.Mesh(
       new THREE.BoxGeometry(L + 36, 1.6, W + 46),
       new THREE.MeshStandardMaterial({ color: 0x3b8f39, roughness: 0.95 })
     );
-    clearing.position.y = -0.82;
-    clearing.receiveShadow = true;
+    clearing.position.y = -0.92;
     this.pitchGroup.add(clearing);
 
     // Low rustic wooden log edges along sidelines & end segments outside goal mouths
@@ -1304,8 +1288,6 @@ export class GameRenderer {
       const log = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, L + 0.6, 8), logMat);
       log.rotation.z = Math.PI / 2;
       log.position.set(0, 0.22, sz * (pitch.halfW + 0.24));
-      log.castShadow = true;
-      log.receiveShadow = true;
       this.pitchGroup.add(log);
     }
 
@@ -1315,7 +1297,6 @@ export class GameRenderer {
         const endLog = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, endSegLen, 8), logMat);
         endLog.rotation.x = Math.PI / 2;
         endLog.position.set(sx * (pitch.halfL + 0.24), 0.22, sz * (pitch.goalHalfW + endSegLen * 0.5));
-        endLog.castShadow = true;
         this.pitchGroup.add(endLog);
       }
 
@@ -1357,7 +1338,6 @@ export class GameRenderer {
       const b = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65 + rng() * 0.35, 0), i % 2 === 0 ? bushMatA : bushMatB);
       b.scale.set(1.25, 0.72, 1.0);
       b.position.set(bx, 0.36, pitch.halfW + 1.55 + rng() * 1.1);
-      b.castShadow = true;
       this.pitchGroup.add(b);
 
       if (i % 3 === 1) {
@@ -1382,10 +1362,18 @@ export class GameRenderer {
     // Subtle mossy grass line marking goal threshold
     const strip = new THREE.Mesh(
       new THREE.PlaneGeometry(0.14, gHalfW * 2 - 0.5),
-      new THREE.MeshBasicMaterial({ color: teamColor, transparent: true, opacity: 0.35 })
+      new THREE.MeshBasicMaterial({
+        color: teamColor,
+        transparent: true,
+        opacity: 0.38,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
     );
     strip.rotation.x = -Math.PI / 2;
-    strip.position.set(gx, 0.015, 0);
+    strip.position.set(gx, 0.036, 0);
     this.pitchGroup.add(strip);
 
     for (const sz of [-1, 1]) {
@@ -1396,8 +1384,6 @@ export class GameRenderer {
       // Sturdy upright tree trunk aligned precisely at goal collider (gx, sz * gHalfW)
       const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.38, trunkH, 9), barkMat);
       trunk.position.y = trunkH * 0.5;
-      trunk.castShadow = true;
-      trunk.receiveShadow = true;
       g.add(trunk);
 
       // Team-colored ribbon band wrapped around trunk for clear goal identification
@@ -1411,7 +1397,6 @@ export class GameRenderer {
       const outZ = sz * (isNear ? 0.72 : 0.38);
       const c1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95 * canopyScale, 0), leafDark);
       c1.position.set(outX, trunkH + 0.52 * canopyScale, outZ);
-      c1.castShadow = true;
       g.add(c1);
 
       const c2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.68 * canopyScale, 0), leafLight);
@@ -1428,7 +1413,6 @@ export class GameRenderer {
     const barkMat = new THREE.MeshStandardMaterial({ color: 0x6e472b, roughness: 0.94, flatShading: true });
     const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 1.9, 7), barkMat);
     trunk.position.y = 0.95;
-    trunk.castShadow = true;
     g.add(trunk);
 
     if (pine) {
@@ -1436,17 +1420,14 @@ export class GameRenderer {
       const mat2 = new THREE.MeshStandardMaterial({ color: 0x338a42, roughness: 0.82, flatShading: true });
       const cone1 = new THREE.Mesh(new THREE.ConeGeometry(1.45, 2.2, 7), mat1);
       cone1.position.y = 2.5;
-      cone1.castShadow = true;
       g.add(cone1);
       const cone2 = new THREE.Mesh(new THREE.ConeGeometry(1.05, 1.85, 7), mat2);
       cone2.position.y = 3.7;
-      cone2.castShadow = true;
       g.add(cone2);
     } else {
       const leafMat = new THREE.MeshStandardMaterial({ color: 0x3aa844, roughness: 0.78, flatShading: true });
       const top = new THREE.Mesh(new THREE.DodecahedronGeometry(1.3, 0), leafMat);
       top.position.y = 2.65;
-      top.castShadow = true;
       g.add(top);
       const puff = new THREE.Mesh(
         new THREE.DodecahedronGeometry(0.85, 0),
@@ -1480,9 +1461,8 @@ export class GameRenderer {
 
     // Two chunky front posts
     for (const sz of [-1, 1]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(PHYSICS.POST_RADIUS, PHYSICS.POST_RADIUS, goalH, 16), postMat);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(PHYSICS.POST_RADIUS, PHYSICS.POST_RADIUS, goalH, 14), postMat);
       post.position.set(gx, goalH * 0.5, sz * gHalfW);
-      post.castShadow = true;
       this.pitchGroup.add(post);
 
       // Post cap sphere
@@ -1502,19 +1482,26 @@ export class GameRenderer {
     }
 
     // Crossbar
-    const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(PHYSICS.POST_RADIUS * 0.92, PHYSICS.POST_RADIUS * 0.92, gHalfW * 2, 16), postMat);
+    const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(PHYSICS.POST_RADIUS * 0.92, PHYSICS.POST_RADIUS * 0.92, gHalfW * 2, 14), postMat);
     crossbar.rotation.x = Math.PI / 2;
     crossbar.position.set(gx, goalH, 0);
-    crossbar.castShadow = true;
     this.pitchGroup.add(crossbar);
 
-    // Goal floor tint
+    // Goal floor tint cleanly elevated with polygonOffset
     const gFloor = new THREE.Mesh(
       new THREE.PlaneGeometry(gDepth, gHalfW * 2),
-      new THREE.MeshStandardMaterial({ color: teamColor, transparent: true, opacity: 0.22 })
+      new THREE.MeshStandardMaterial({
+        color: teamColor,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
     );
     gFloor.rotation.x = -Math.PI / 2;
-    gFloor.position.set(gx + signX * gDepth * 0.5, 0.02, 0);
+    gFloor.position.set(gx + signX * gDepth * 0.5, 0.025, 0);
     this.pitchGroup.add(gFloor);
 
     // Back, top, and side nets
@@ -1550,8 +1537,6 @@ export class GameRenderer {
         new THREE.MeshStandardMaterial({ color: stepColors[row], roughness: 0.65 })
       );
       step.position.set(0, 0.42 + row * 0.82, zBack - row * 1.2);
-      step.receiveShadow = true;
-      step.castShadow = true;
       this.pitchGroup.add(step);
 
       // Cute colorful toy peg spectators
@@ -1600,13 +1585,11 @@ export class GameRenderer {
       new THREE.MeshStandardMaterial({ color: 0x9c6644, roughness: 0.9 })
     );
     trunk.position.y = 0.75;
-    trunk.castShadow = true;
     g.add(trunk);
 
     const leafMat = new THREE.MeshStandardMaterial({ color: 0x3ec95a, roughness: 0.65 });
     const leafTop = new THREE.Mesh(new THREE.SphereGeometry(1.15, 10, 8), leafMat);
     leafTop.position.y = 2.05;
-    leafTop.castShadow = true;
     g.add(leafTop);
 
     const puff = new THREE.Mesh(
@@ -1717,11 +1700,9 @@ export class GameRenderer {
   setGraphicsMode(mode) {
     this.graphicsMode = mode === 'low' ? 'low' : 'high';
     const isLow = this.graphicsMode === 'low';
-    this.renderer.setPixelRatio(isLow ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5));
-    this.renderer.shadowMap.enabled = !isLow;
-    if (this.sunLight) {
-      this.sunLight.castShadow = !isLow;
-    }
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isLow ? 1.0 : 1.5));
+    // Real-time shadows stay OFF across both YÜKSEK and DÜŞÜK presets
+    this.renderer.shadowMap.enabled = false;
     this.cloudsGroup.visible = !isLow && this.currentArena !== 'halisaha';
     this.handleResize();
     return this.graphicsMode;
@@ -1921,13 +1902,20 @@ export class GameRenderer {
     this.shakeAmount = Math.max(this.shakeAmount, amount);
   }
 
+  _getParticleMat(colorHex) {
+    let mat = this._particleMatCache.get(colorHex);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      this._particleMatCache.set(colorHex, mat);
+    }
+    return mat;
+  }
+
   spawnBurst(x, z, color = 0xffffff, count = 10, speed = 5.5, confetti = false) {
+    const palette = [0xff5a5f, 0xffd43b, 0x3b9dff, 0x51cf66, 0xcc5de8, 0xffffff];
+    const geo = confetti ? this._particleConfettiGeo : this._particleSphereGeo;
     for (let i = 0; i < count; i++) {
-      const palette = [0xff5a5f, 0xffd43b, 0x3b9dff, 0x51cf66, 0xcc5de8, 0xffffff];
-      const mat = new THREE.MeshBasicMaterial({
-        color: confetti ? palette[i % palette.length] : color,
-      });
-      const geo = confetti ? new THREE.BoxGeometry(0.24, 0.08, 0.18) : new THREE.SphereGeometry(0.16, 6, 6);
+      const mat = this._getParticleMat(confetti ? palette[i % palette.length] : color);
       const mesh = new THREE.Mesh(geo, mat);
       const angle = Math.random() * Math.PI * 2;
       const spd = (0.4 + Math.random() * 0.9) * speed;
@@ -2083,7 +2071,7 @@ export class GameRenderer {
     }
     this.prevBallPos.set(b.x, b.y, b.z);
 
-    this.ballShadow.position.set(b.x, 0.025, b.z);
+    this.ballShadow.position.set(b.x, 0.036, b.z);
     const heightScale = clamp(1 - (b.y - PHYSICS.BALL_RADIUS) * 0.12, 0.45, 1.0);
     this.ballShadow.scale.setScalar(heightScale);
 
@@ -2265,8 +2253,16 @@ export class GameRenderer {
       }
 
       const isYou = p.id === localPlayerId;
-      el.className = `player-tag ${p.team}${isYou ? ' is-you' : ''}${p.role === 'gk' ? ' is-gk' : ''}`;
-      el.textContent = isYou ? (p.role === 'gk' ? 'YOU • GK' : 'YOU') : p.name;
+      const cls = `player-tag ${p.team}${isYou ? ' is-you' : ''}${p.role === 'gk' ? ' is-gk' : ''}`;
+      if (el._cCls !== cls) {
+        el._cCls = cls;
+        el.className = cls;
+      }
+      const txt = isYou ? (p.role === 'gk' ? 'YOU • GK' : 'YOU') : p.name;
+      if (el._cTxt !== txt) {
+        el._cTxt = txt;
+        el.textContent = txt;
+      }
 
       const labelY = p.role === 'gk' ? (compact ? 2.35 : 2.5) : (compact ? 2.2 : 2.38);
       v.set(p.x, labelY, p.z);
@@ -2274,9 +2270,15 @@ export class GameRenderer {
       const inFront = toTarget.dot(camDir) > 0.2;
       v.project(this.camera);
       if (!inFront || v.z > 1 || v.z < -1) {
-        el.style.display = 'none';
+        if (el._cDisp !== 'none') {
+          el._cDisp = 'none';
+          el.style.display = 'none';
+        }
       } else {
-        el.style.display = 'block';
+        if (el._cDisp !== 'block') {
+          el._cDisp = 'block';
+          el.style.display = 'block';
+        }
         const sx = (v.x * 0.5 + 0.5) * w;
         const sy = (-v.y * 0.5 + 0.5) * h;
         visibleItems.push({ el, sx, sy, isYou });
@@ -2306,7 +2308,11 @@ export class GameRenderer {
       }
       py = Math.max(16, Math.min(h - 6, py));
       placed.push({ x: px, y: py });
-      item.el.style.transform = `translate(-50%, -100%) translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
+      const xf = `translate(-50%, -100%) translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
+      if (item.el._cXf !== xf) {
+        item.el._cXf = xf;
+        item.el.style.transform = xf;
+      }
     }
 
     for (const [id, el] of this.labelEls.entries()) {

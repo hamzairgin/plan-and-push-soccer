@@ -9,9 +9,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Plan &amp; Push Soccer" />
   <meta name="theme-color" content="#0d1b2a" />
-  <link rel="manifest" href="manifest.json" />
+  <link rel="manifest" href="manifest.json?v=20261225_v4" />
   <title>Plan &amp; Push Soccer 3D</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=20261225_v4" />
 </head>
 <body>
   <canvas id="game-canvas"></canvas>
@@ -96,6 +96,7 @@
           <span id="menu-stats-pill" class="stats-pill">⚽ G: 0 • 🎯 A: 0</span>
         </div>
         <div class="account-actions">
+          <button id="btn-menu-leaderboard" class="lb-btn" type="button">🏆 Sıralama</button>
           <button id="btn-menu-character" class="char-btn" type="button">👕 Karakterim</button>
           <button id="btn-menu-upgrade-google" class="upgrade-google-btn hidden" type="button">Google ile Giriş Yap</button>
           <button id="btn-menu-logout" class="logout-btn" type="button">Çıkış Yap</button>
@@ -278,6 +279,7 @@
           <span id="lobby-stats-pill" class="stats-pill">⚽ G: 0 • 🎯 A: 0</span>
         </div>
         <div class="account-actions">
+          <button id="btn-lobby-leaderboard" class="lb-btn" type="button">🏆 Sıralama</button>
           <button id="btn-lobby-character" class="char-btn" type="button">👕 Karakterim</button>
           <button id="btn-lobby-upgrade-google" class="upgrade-google-btn hidden" type="button">Google ile Giriş Yap</button>
           <button id="btn-lobby-logout" class="logout-btn" type="button">Çıkış Yap</button>
@@ -489,8 +491,13 @@
 
         <div class="char-controls-col">
           <div class="char-group">
-            <div class="section-label">SAÇ MODELİ</div>
+            <div class="section-label">SAÇ MODELİ / ŞAPKA</div>
             <div id="char-hair-styles" class="char-pill-grid"></div>
+          </div>
+
+          <div class="char-group">
+            <div class="section-label">GÖZLÜK</div>
+            <div id="char-glasses-styles" class="char-pill-grid"></div>
           </div>
 
           <div class="char-group">
@@ -557,6 +564,27 @@
     </div>
   </div>
 
+  <!-- ========== GLOBAL LEADERBOARD MODAL ("🏆 Sıralama") ========== -->
+  <div id="leaderboard-modal" class="overlay hidden">
+    <div class="modal-card glass-panel lb-modal-card">
+      <div class="char-modal-header">
+        <h2 class="modal-title" style="margin:0;">🏆 Sunucu Sıralaması</h2>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button id="btn-lb-refresh" class="icon-btn small-close" type="button" title="Yenile">🔄</button>
+          <button id="btn-lb-close" class="icon-btn small-close" type="button" aria-label="Kapat">✕</button>
+        </div>
+      </div>
+
+      <div class="lb-tabs">
+        <button id="tab-lb-goals" class="lb-tab active" type="button">⚽ Gol Krallığı</button>
+        <button id="tab-lb-assists" class="lb-tab" type="button">🎯 Asist Krallığı</button>
+      </div>
+
+      <div id="lb-status" class="lb-status hidden"></div>
+      <div id="lb-list" class="lb-list"></div>
+    </div>
+  </div>
+
   <!-- ========== MATCH END OVERLAY ========== -->
   <div id="end-screen" class="overlay hidden">
     <div class="modal-card glass-panel end-card">
@@ -570,7 +598,7 @@
     </div>
   </div>
 
-  <script src="vendor/peerjs.min.js"></script>
-  <script type="module" src="src/main.js"></script>
+  <script src="vendor/peerjs.min.js?v=20261225_v4"></script>
+  <script type="module" src="src/main.js?v=20261225_v4"></script>
 </body>
 </html>

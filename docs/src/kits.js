@@ -8,6 +8,13 @@ export const HAIR_STYLES = [
   { id: 'curly', label: 'Kıvırcık' },
   { id: 'ponytail', label: 'At Kuyruğu' },
   { id: 'headband', label: 'Saç Bandı' },
+  { id: 'cap', label: 'Şapka' },
+];
+
+export const GLASSES_STYLES = [
+  { id: 'none', label: 'Yok' },
+  { id: 'classic', label: 'Klasik' },
+  { id: 'sunglasses', label: 'Güneş Gözlüğü' },
 ];
 
 export const HAIR_COLORS = [
@@ -46,10 +53,12 @@ export const DEFAULT_APPEARANCE = {
   hairColor: '#1c1f26',
   skinColor: '#f5cfa8',
   bootColor: '#1b1f28',
+  glasses: 'none',
   jerseyNumber: 10,
 };
 
 const VALID_HAIR = new Set(HAIR_STYLES.map((s) => s.id));
+const VALID_GLASSES = new Set(GLASSES_STYLES.map((s) => s.id));
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 
 export function sanitizeAppearance(raw) {
@@ -58,14 +67,15 @@ export function sanitizeAppearance(raw) {
   const hairColor = typeof src.hairColor === 'string' && HEX_RE.test(src.hairColor) ? src.hairColor : DEFAULT_APPEARANCE.hairColor;
   const skinColor = typeof src.skinColor === 'string' && HEX_RE.test(src.skinColor) ? src.skinColor : DEFAULT_APPEARANCE.skinColor;
   const bootColor = typeof src.bootColor === 'string' && HEX_RE.test(src.bootColor) ? src.bootColor : DEFAULT_APPEARANCE.bootColor;
+  const glasses = VALID_GLASSES.has(src.glasses) ? src.glasses : DEFAULT_APPEARANCE.glasses;
   const num = Math.round(Number(src.jerseyNumber));
   const jerseyNumber = Number.isFinite(num) ? Math.max(1, Math.min(99, num)) : DEFAULT_APPEARANCE.jerseyNumber;
-  return { hairStyle, hairColor, skinColor, bootColor, jerseyNumber };
+  return { hairStyle, hairColor, skinColor, bootColor, glasses, jerseyNumber };
 }
 
 export function appearanceKey(app, kitId, role, team) {
   const a = sanitizeAppearance(app);
-  return `${team}|${role}|${kitId}|${a.hairStyle}|${a.hairColor}|${a.skinColor}|${a.bootColor}|${a.jerseyNumber}`;
+  return `${team}|${role}|${kitId}|${a.hairStyle}|${a.hairColor}|${a.skinColor}|${a.bootColor}|${a.glasses}|${a.jerseyNumber}`;
 }
 
 export function generateBotAppearance(team, slotIndex = 1) {
@@ -75,8 +85,9 @@ export function generateBotAppearance(team, slotIndex = 1) {
   const hairColor = HAIR_COLORS[(seed * 3) % HAIR_COLORS.length].hex;
   const skinColor = SKIN_COLORS[(seed * 5) % SKIN_COLORS.length].hex;
   const bootColor = BOOT_COLORS[(seed * 7) % BOOT_COLORS.length].hex;
+  const glasses = seed % 5 === 0 ? 'sunglasses' : seed % 7 === 0 ? 'classic' : 'none';
   const jerseyNumber = slotIndex === 0 ? 1 : ((slotIndex * 2 + (team === 'red' ? 5 : 3)) % 20) + 2;
-  return sanitizeAppearance({ hairStyle, hairColor, skinColor, bootColor, jerseyNumber });
+  return sanitizeAppearance({ hairStyle, hairColor, skinColor, bootColor, glasses, jerseyNumber });
 }
 
 // ==================== EXACT 6 TEAM KITS (MATCHES formalar.jpeg) ====================
@@ -468,12 +479,52 @@ function getShortsTexture(THREE, kit, jerseyNumber) {
   return tex;
 }
 
-// ==================== 6 GEOMETRIC HAIR STYLES ====================
+// ==================== SHARED GEOMETRIES & MATERIALS (LOW DRAW/GC OVERHEAD) ====================
+const sharedCache = {
+  ready: false,
+  eyeMat: null,
+  whiteMat: null,
+  glassesFrameMat: null,
+  classicLensMat: null,
+  sunglassLensMat: null,
+  carriageMat: null,
+  eyeGeo: null,
+  glintGeo: null,
+  headGeo: null,
+  bootUpperGeo: null,
+  toeGeo: null,
+  soleGeo: null,
+  laceGeo: null,
+  shadowGeo: null,
+};
+
+function ensureSharedCache(THREE) {
+  if (sharedCache.ready) return sharedCache;
+  sharedCache.ready = true;
+  sharedCache.eyeMat = new THREE.MeshStandardMaterial({ color: 0x161c28, roughness: 0.1 });
+  sharedCache.whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.22 });
+  sharedCache.glassesFrameMat = new THREE.MeshStandardMaterial({ color: 0x181c24, roughness: 0.3, metalness: 0.2 });
+  sharedCache.classicLensMat = new THREE.MeshStandardMaterial({ color: 0xcbe8ff, transparent: true, opacity: 0.42, roughness: 0.1, metalness: 0.2 });
+  sharedCache.sunglassLensMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.08, metalness: 0.55 });
+  sharedCache.carriageMat = new THREE.MeshStandardMaterial({ color: 0xffd43b, roughness: 0.25, metalness: 0.45 });
+  sharedCache.eyeGeo = new THREE.SphereGeometry(0.082, 10, 8);
+  sharedCache.glintGeo = new THREE.SphereGeometry(0.028, 6, 6);
+  sharedCache.headGeo = new THREE.SphereGeometry(0.4, 16, 14);
+  sharedCache.bootUpperGeo = new THREE.BoxGeometry(0.37, 0.12, 0.21);
+  sharedCache.toeGeo = new THREE.SphereGeometry(0.102, 10, 8);
+  sharedCache.soleGeo = new THREE.BoxGeometry(0.39, 0.036, 0.22);
+  sharedCache.laceGeo = new THREE.BoxGeometry(0.035, 0.018, 0.13);
+  sharedCache.shadowGeo = new THREE.PlaneGeometry(1.78, 1.78);
+  return sharedCache;
+}
+
+// ==================== 7 GEOMETRIC HAIR/HEADWEAR STYLES (INCL. CAP) ====================
 function buildHairGroup(THREE, hairStyle, hairColor, isGk) {
   const g = new THREE.Group();
   if (!hairStyle || hairStyle === 'none') return g;
+  const sc = ensureSharedCache(THREE);
   const hairMat = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.62 });
-  const r = 0.40;
+  const r = 0.4;
   const headY = 1.48;
 
   if (hairStyle === 'short') {
@@ -483,7 +534,6 @@ function buildHairGroup(THREE, hairStyle, hairColor, isGk) {
     );
     cap.position.set(-0.02, headY + 0.02, 0);
     cap.rotation.z = 0.14;
-    cap.castShadow = true;
     g.add(cap);
   } else if (hairStyle === 'spiky') {
     const base = new THREE.Mesh(
@@ -504,7 +554,6 @@ function buildHairGroup(THREE, hairStyle, hairColor, isGk) {
       const cone = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.28, 6), hairMat);
       cone.position.set(ox, headY + oy * 0.92, oz);
       cone.rotation.set(rx, 0, rz);
-      cone.castShadow = true;
       g.add(cone);
     }
   } else if (hairStyle === 'curly') {
@@ -523,7 +572,6 @@ function buildHairGroup(THREE, hairStyle, hairColor, isGk) {
     for (const [ox, oy, oz, rad] of puffs) {
       const s = new THREE.Mesh(new THREE.SphereGeometry(rad, 9, 8), hairMat);
       s.position.set(ox, headY + oy, oz);
-      s.castShadow = true;
       g.add(s);
     }
   } else if (hairStyle === 'ponytail') {
@@ -534,17 +582,13 @@ function buildHairGroup(THREE, hairStyle, hairColor, isGk) {
     cap.position.set(-0.02, headY + 0.02, 0);
     cap.rotation.z = 0.14;
     g.add(cap);
-    const band = new THREE.Mesh(
-      new THREE.TorusGeometry(0.11, 0.035, 6, 10),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 })
-    );
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.035, 6, 10), sc.whiteMat);
     band.position.set(-0.4, headY + 0.14, 0);
     band.rotation.y = Math.PI / 2;
     g.add(band);
     const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.28, 6, 8), hairMat);
     tail.position.set(-0.56, headY - 0.02, 0);
     tail.rotation.z = -0.55;
-    tail.castShadow = true;
     g.add(tail);
   } else if (hairStyle === 'headband') {
     const cap = new THREE.Mesh(
@@ -555,11 +599,82 @@ function buildHairGroup(THREE, hairStyle, hairColor, isGk) {
     g.add(cap);
     const band = new THREE.Mesh(
       new THREE.TorusGeometry(r * 1.03, 0.055, 8, 20),
-      new THREE.MeshStandardMaterial({ color: isGk ? 0xffeb66 : 0xffffff, roughness: 0.35 })
+      isGk ? sc.carriageMat : sc.whiteMat
     );
     band.rotation.x = Math.PI / 2;
     band.position.set(0, headY + 0.14, 0);
     g.add(band);
+  } else if (hairStyle === 'cap') {
+    // Stylized baseball cap (dome + forward visor brim + front panel accent + top button)
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(r * 1.07, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.54),
+      hairMat
+    );
+    dome.position.set(-0.01, headY + 0.06, 0);
+    g.add(dome);
+    const brim = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.34, 0.055, 16, 1, false, -Math.PI * 0.42, Math.PI * 0.84),
+      hairMat
+    );
+    brim.rotation.y = Math.PI * 0.5;
+    brim.position.set(0.28, headY + 0.14, 0);
+    brim.rotation.z = -0.1;
+    g.add(brim);
+    const frontAccent = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.18), sc.whiteMat);
+    frontAccent.position.set(0.38, headY + 0.25, 0);
+    frontAccent.rotation.z = 0.24;
+    g.add(frontAccent);
+    const topBtn = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), sc.whiteMat);
+    topBtn.position.set(0, headY + 0.48, 0);
+    g.add(topBtn);
+  }
+
+  return g;
+}
+
+// ==================== GLASSES (COMBINES WITH ANY HAIR OR CAP) ====================
+function buildGlassesGroup(THREE, glassesStyle) {
+  const g = new THREE.Group();
+  if (!glassesStyle || glassesStyle === 'none') return g;
+  const sc = ensureSharedCache(THREE);
+  const headY = 1.50;
+  const gx = 0.36;
+
+  if (glassesStyle === 'classic') {
+    for (const sz of [-1, 1]) {
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.02, 6, 16), sc.glassesFrameMat);
+      rim.rotation.y = Math.PI / 2;
+      rim.position.set(gx, headY, sz * 0.148);
+      g.add(rim);
+
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.105, 14), sc.classicLensMat);
+      lens.rotation.y = Math.PI / 2;
+      lens.position.set(gx + 0.002, headY, sz * 0.148);
+      g.add(lens);
+
+      const temple = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.022, 0.022), sc.glassesFrameMat);
+      temple.position.set(gx - 0.18, headY + 0.02, sz * 0.29);
+      g.add(temple);
+    }
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.024, 0.10), sc.glassesFrameMat);
+    bridge.position.set(gx + 0.01, headY + 0.02, 0);
+    g.add(bridge);
+  } else if (glassesStyle === 'sunglasses') {
+    for (const sz of [-1, 1]) {
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.145, 0.21), sc.sunglassLensMat);
+      lens.position.set(gx + 0.01, headY, sz * 0.145);
+      g.add(lens);
+
+      const temple = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.032, 0.024), sc.glassesFrameMat);
+      temple.position.set(gx - 0.17, headY + 0.035, sz * 0.29);
+      g.add(temple);
+    }
+    const browBar = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.036, 0.50), sc.glassesFrameMat);
+    browBar.position.set(gx + 0.015, headY + 0.072, 0);
+    g.add(browBar);
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.032, 0.10), sc.glassesFrameMat);
+    bridge.position.set(gx + 0.018, headY + 0.01, 0);
+    g.add(bridge);
   }
 
   return g;
@@ -576,6 +691,7 @@ export function buildToyCharacterMesh(THREE, opts = {}) {
     shadowTex = null,
   } = opts;
 
+  const sc = ensureSharedCache(THREE);
   const isGk = role === 'gk';
   const app = sanitizeAppearance(appearance);
   const resolvedKit = isGk
@@ -601,11 +717,18 @@ export function buildToyCharacterMesh(THREE, opts = {}) {
 
   if (shadowTex) {
     const sh = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.78, 1.78),
-      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })
+      sc.shadowGeo,
+      new THREE.MeshBasicMaterial({
+        map: shadowTex,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
     );
     sh.rotation.x = -Math.PI / 2;
-    sh.position.y = 0.02;
+    sh.position.y = 0.022;
     group.add(sh);
   }
 
@@ -614,8 +737,6 @@ export function buildToyCharacterMesh(THREE, opts = {}) {
 
   const scale = isGk ? 1.1 : 1.0;
   const skinMat = new THREE.MeshStandardMaterial({ color: app.skinColor, roughness: 0.45 });
-  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x161c28, roughness: 0.1 });
-  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.22 });
   const collarMat = new THREE.MeshStandardMaterial({ color: resolvedKit.collar, roughness: 0.32 });
   const sleeveMat = new THREE.MeshStandardMaterial({ color: resolvedKit.sleeve, roughness: 0.34 });
   const cuffMat = new THREE.MeshStandardMaterial({ color: resolvedKit.cuff, roughness: 0.34 });
@@ -624,61 +745,68 @@ export function buildToyCharacterMesh(THREE, opts = {}) {
   const bootMat = new THREE.MeshStandardMaterial({ color: app.bootColor, roughness: 0.32, metalness: 0.08 });
 
   // Torso (Jersey texture with front/back number!)
-  const torsoGeo = new THREE.CylinderGeometry(0.41 * scale, 0.47 * scale, 0.62 * scale, 24);
-  const torsoMat = new THREE.MeshStandardMaterial({
-    map: getTorsoTexture(THREE, resolvedKit, app.jerseyNumber),
-    roughness: 0.35,
-    metalness: 0.04,
-  });
-  const torso = new THREE.Mesh(torsoGeo, torsoMat);
+  const torso = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.41 * scale, 0.47 * scale, 0.62 * scale, 20),
+    new THREE.MeshStandardMaterial({
+      map: getTorsoTexture(THREE, resolvedKit, app.jerseyNumber),
+      roughness: 0.35,
+      metalness: 0.04,
+    })
+  );
   torso.position.y = 0.80 * scale;
-  torso.castShadow = true;
   rig.add(torso);
 
   // Rounded shoulder cap & collar ring
   const shoulderCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.41 * scale, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+    new THREE.SphereGeometry(0.41 * scale, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
     new THREE.MeshStandardMaterial({ color: resolvedKit.primary, roughness: 0.34 })
   );
   shoulderCap.scale.set(1, 0.35, 1);
   shoulderCap.position.y = 1.10 * scale;
   rig.add(shoulderCap);
 
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.24 * scale, 0.055 * scale, 8, 20), collarMat);
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.24 * scale, 0.055 * scale, 8, 18), collarMat);
   collar.rotation.x = Math.PI / 2;
   collar.position.y = 1.16 * scale;
   rig.add(collar);
 
   // Shorts cylinder with trim & shorts number
-  const shortsGeo = new THREE.CylinderGeometry(0.47 * scale, 0.43 * scale, 0.28 * scale, 22);
-  const shortsMat = new THREE.MeshStandardMaterial({
-    map: getShortsTexture(THREE, resolvedKit, app.jerseyNumber),
-    roughness: 0.42,
-  });
-  const shorts = new THREE.Mesh(shortsGeo, shortsMat);
+  const shorts = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.47 * scale, 0.43 * scale, 0.28 * scale, 18),
+    new THREE.MeshStandardMaterial({
+      map: getShortsTexture(THREE, resolvedKit, app.jerseyNumber),
+      roughness: 0.42,
+    })
+  );
   shorts.position.y = 0.37 * scale;
-  shorts.castShadow = true;
   rig.add(shorts);
 
   // Head & expressive glossy eyes facing +X
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.4 * scale, 18, 14), skinMat);
+  const head = new THREE.Mesh(sc.headGeo, skinMat);
+  head.scale.setScalar(scale);
   head.position.y = 1.48 * scale;
-  head.castShadow = true;
   rig.add(head);
 
   for (const sz of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.082 * scale, 10, 8), eyeMat);
+    const eye = new THREE.Mesh(sc.eyeGeo, sc.eyeMat);
+    eye.scale.setScalar(scale);
     eye.position.set(0.32 * scale, 1.50 * scale, sz * 0.145 * scale);
     rig.add(eye);
-    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.028 * scale, 6, 6), whiteMat);
+    const glint = new THREE.Mesh(sc.glintGeo, sc.whiteMat);
+    glint.scale.setScalar(scale);
     glint.position.set(0.388 * scale, 1.53 * scale, sz * 0.13 * scale);
     rig.add(glint);
   }
 
-  // Hair style (preserved on both Outfield & GK!)
+  // Hair / Cap (preserved on both Outfield & GK!)
   const hairGroup = buildHairGroup(THREE, app.hairStyle, app.hairColor, isGk);
   hairGroup.scale.setScalar(scale);
   rig.add(hairGroup);
+
+  // Glasses (independent layer: works with ANY hairstyle OR cap!)
+  const glassesGroup = buildGlassesGroup(THREE, app.glasses);
+  glassesGroup.scale.setScalar(scale);
+  rig.add(glassesGroup);
 
   // Arms (sleeves + cuffs + skin hands; oversized goalie gloves for GK)
   for (const sz of [-1, 1]) {
@@ -686,24 +814,21 @@ export function buildToyCharacterMesh(THREE, opts = {}) {
     armRoot.position.set(0.02 * scale, 0.99 * scale, sz * 0.45 * scale);
     armRoot.rotation.x = sz * 0.42;
 
-    const slv = new THREE.Mesh(new THREE.CylinderGeometry(0.115 * scale, 0.105 * scale, 0.24 * scale, 10), sleeveMat);
+    const slv = new THREE.Mesh(new THREE.CylinderGeometry(0.115 * scale, 0.105 * scale, 0.24 * scale, 8), sleeveMat);
     slv.position.y = -0.06 * scale;
-    slv.castShadow = true;
     armRoot.add(slv);
 
-    const cff = new THREE.Mesh(new THREE.CylinderGeometry(0.112 * scale, 0.112 * scale, 0.05 * scale, 10), cuffMat);
+    const cff = new THREE.Mesh(new THREE.CylinderGeometry(0.112 * scale, 0.112 * scale, 0.05 * scale, 8), cuffMat);
     cff.position.y = -0.18 * scale;
     armRoot.add(cff);
 
     if (isGk) {
-      const glove = new THREE.Mesh(new THREE.SphereGeometry(0.19 * scale, 12, 10), whiteMat);
+      const glove = new THREE.Mesh(new THREE.SphereGeometry(0.19 * scale, 10, 8), sc.whiteMat);
       glove.position.set(0.12 * scale, -0.26 * scale, sz * 0.04 * scale);
-      glove.castShadow = true;
       armRoot.add(glove);
     } else {
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.105 * scale, 10, 8), skinMat);
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.105 * scale, 8, 6), skinMat);
       hand.position.y = -0.26 * scale;
-      hand.castShadow = true;
       armRoot.add(hand);
     }
     rig.add(armRoot);
@@ -711,48 +836,42 @@ export function buildToyCharacterMesh(THREE, opts = {}) {
 
   // Sliding rail carriage collar under GK
   if (isGk) {
-    const carriage = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.24, 0.24, 12),
-      new THREE.MeshStandardMaterial({ color: 0xffd43b, roughness: 0.25, metalness: 0.45 })
-    );
+    const carriage = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.24, 10), sc.carriageMat);
     carriage.position.y = 0.18;
     group.add(carriage);
   }
 
-  // Two legs with striped socks + sculpted 3D football boots (custom bootColor + white sole & lace detail!)
+  // Two legs with striped socks + sculpted 3D football boots (shared geometries!)
   const makeLegFoot = (sz) => {
     const footPivot = new THREE.Group();
     footPivot.position.set(0.0, 0.0, sz * 0.19 * scale);
 
-    // Sock
-    const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.115 * scale, 0.105 * scale, 0.20 * scale, 10), sockMat);
+    const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.115 * scale, 0.105 * scale, 0.20 * scale, 8), sockMat);
     sock.position.y = 0.18 * scale;
     footPivot.add(sock);
 
-    const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.12 * scale, 0.12 * scale, 0.055 * scale, 10), sockStripeMat);
+    const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.12 * scale, 0.12 * scale, 0.055 * scale, 8), sockStripeMat);
     stripe.position.y = 0.23 * scale;
     footPivot.add(stripe);
 
-    // Boot upper
-    const bootUpper = new THREE.Mesh(new THREE.BoxGeometry(0.37 * scale, 0.12 * scale, 0.21 * scale), bootMat);
+    const bootUpper = new THREE.Mesh(sc.bootUpperGeo, bootMat);
+    bootUpper.scale.setScalar(scale);
     bootUpper.position.set(0.085 * scale, 0.085 * scale, 0);
-    bootUpper.castShadow = true;
     footPivot.add(bootUpper);
 
-    // Rounded toe box
-    const toe = new THREE.Mesh(new THREE.SphereGeometry(0.102 * scale, 10, 8), bootMat);
-    toe.scale.set(1.05, 0.62, 1.0);
+    const toe = new THREE.Mesh(sc.toeGeo, bootMat);
+    toe.scale.set(1.05 * scale, 0.62 * scale, scale);
     toe.position.set(0.25 * scale, 0.08 * scale, 0);
     footPivot.add(toe);
 
-    // Crisp white sole plate
-    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.39 * scale, 0.036 * scale, 0.22 * scale), whiteMat);
+    const sole = new THREE.Mesh(sc.soleGeo, sc.whiteMat);
+    sole.scale.setScalar(scale);
     sole.position.set(0.095 * scale, 0.018 * scale, 0);
     footPivot.add(sole);
 
-    // Crisp white lace stripes
     for (let li = 0; li < 2; li++) {
-      const lace = new THREE.Mesh(new THREE.BoxGeometry(0.035 * scale, 0.018 * scale, 0.13 * scale), whiteMat);
+      const lace = new THREE.Mesh(sc.laceGeo, sc.whiteMat);
+      lace.scale.setScalar(scale);
       lace.position.set((0.12 + li * 0.065) * scale, 0.148 * scale, 0);
       footPivot.add(lace);
     }

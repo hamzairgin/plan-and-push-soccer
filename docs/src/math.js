@@ -39,7 +39,7 @@ export function clampStrikePoint(hitX = 0, hitY = 0) {
 /**
  * Shared deterministic launch parameters used by BOTH simulation physics and 3D trajectory preview.
  */
-export function computeBallLaunchParams(action, length, hitX = 0, hitY = 0) {
+export function computeBallLaunchParams(action, length, hitX = 0, hitY = 0, customPassSpeed = null) {
   const isShoot = action === 'shoot' || action === 'first_time_shot';
   const sp = clampStrikePoint(hitX, hitY);
   const powerFrac = clamp(
@@ -53,7 +53,9 @@ export function computeBallLaunchParams(action, length, hitX = 0, hitY = 0) {
 
   let baseSpeed = isShoot
     ? PHYSICS.SHOT_MIN_SPEED + (PHYSICS.SHOT_MAX_SPEED - PHYSICS.SHOT_MIN_SPEED) * powerFrac
-    : PHYSICS.PASS_MIN_SPEED + (PHYSICS.PASS_MAX_SPEED - PHYSICS.PASS_MIN_SPEED) * powerFrac;
+    : Number.isFinite(customPassSpeed) && customPassSpeed > 0
+      ? clamp(customPassSpeed, 4.8, PHYSICS.PASS_MAX_SPEED)
+      : PHYSICS.PASS_MIN_SPEED + (PHYSICS.PASS_MAX_SPEED - PHYSICS.PASS_MIN_SPEED) * powerFrac;
 
   // Topspin drives the ball harder & faster; strong chips trade slight horizontal speed for loft height
   baseSpeed *= 1 + topspin * PHYSICS.TOPSPIN_SPEED_BONUS - chip * 0.14;
@@ -162,7 +164,7 @@ export function clampPointToPitch(pt, pitch, action) {
  * - Left side of ball (hitX < 0) bends subtly RIGHT relative to shot direction.
  * - Move & Dribble are always straight (hitX = 0, hitY = 0).
  */
-export function buildPlanFromAim(p0Input, p2Input, action, pitch, hitX = 0, hitY = 0) {
+export function buildPlanFromAim(p0Input, p2Input, action, pitch, hitX = 0, hitY = 0, customPassSpeed = null) {
   if (!p0Input || !p2Input) return null;
   const safeAction = CURVE_LIMITS[action] !== undefined ? action : 'move';
   const maxRange = getMaxRangeForAction(safeAction);
@@ -217,6 +219,9 @@ export function buildPlanFromAim(p0Input, p2Input, action, pitch, hitX = 0, hitY
     p2,
     hitX: sp.hitX,
     hitY: sp.hitY,
+    passSpeed: safeAction === 'pass' && Number.isFinite(customPassSpeed) && customPassSpeed > 0
+      ? round2(clamp(customPassSpeed, 4.8, PHYSICS.PASS_MAX_SPEED))
+      : null,
     length: round2(table.totalLength),
     bendRatio: chordLen > 1e-4 ? round2(deflect / chordLen) : 0,
   };
@@ -234,7 +239,8 @@ export function clampCurvePlan(plan, pitch) {
     action,
     pitch,
     plan.hitX !== undefined ? plan.hitX : 0,
-    plan.hitY !== undefined ? plan.hitY : 0
+    plan.hitY !== undefined ? plan.hitY : 0,
+    plan.passSpeed || null
   );
 }
 

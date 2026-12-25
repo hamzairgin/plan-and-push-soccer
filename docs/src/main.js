@@ -6,6 +6,7 @@ import {
   BOOT_COLORS,
   DEFAULT_APPEARANCE,
   DEFAULT_TEAM_KITS,
+  GLASSES_STYLES,
   HAIR_COLORS,
   HAIR_STYLES,
   KIT_ORDER,
@@ -33,9 +34,8 @@ import {
   IN_APP_HELPER_MSG,
   getStoredGuestAppearance,
   saveUserAppearance,
-  recordGoalStat,
-  recordAssistStat,
-  recordMatchStat,
+  commitCompletedMatchStats,
+  fetchLeaderboard,
   refreshUserProfile,
 } from '../firebase-auth.js';
 import { validateUsername } from '../profanity-filter.js';
@@ -79,6 +79,8 @@ const state = {
   kitVoteCounts: null,
   kitVoteTickHandle: null,
   kitVoteEndAt: 0,
+  pendingMatchStats: { goals: 0, assists: 0 },
+  matchCompletedNormally: false,
   matchStatRecorded: false,
   lastGoalEventKey: '',
   pendingInviteCode: null,
@@ -555,6 +557,9 @@ const net = new PeerMultiplayer({
       state.lobby = null;
       state.sim = null;
       state.pingMs = null;
+      // Early disconnect / leave discards pending stats without writing to Firestore
+      state.pendingMatchStats = { goals: 0, assists: 0 };
+      state.matchCompletedNormally = false;
       if (state.screen === 'lobby' || state.screen === 'match') {
         showScreen('online');
       }
@@ -569,6 +574,8 @@ const net = new PeerMultiplayer({
       state.localPlayerId = msg.playerId;
       state.lastCountdownInt = null;
       state.lastShownEnd = false;
+      state.pendingMatchStats = { goals: 0, assists: 0 };
+      state.matchCompletedNormally = false;
       state.matchStatRecorded = false;
       state.lastGoalEventKey = '';
       state.pingMs = msg.isHost ? 0 : state.pingMs;
@@ -800,31 +807,47 @@ function processEvents(events, pitch) {
       }
       splash.classList.remove('hidden');
 
-      // Persist Firestore career stats atomically for authenticated non-guest local player
+      // Hold stats ONLY in local memory until normal full-time match completion!
       if (state.lastGoalEventKey !== goalKey) {
         state.lastGoalEventKey = goalKey;
         if (!state.auth.isGuest && state.auth.user?.uid) {
-          if (isLocalScorer) recordGoalStat(state.auth.user.uid);
-          if (isLocalAssister) recordAssistStat(state.auth.user.uid);
+          if (isLocalScorer) state.pendingMatchStats.goals += 1;
+          if (isLocalAssister) state.pendingMatchStats.assists += 1;
         }
       }
     }
   }
 }
 
+const hudCache = {};
+function setHudText(id, val) {
+  const s = String(val);
+  if (hudCache[id] !== s) {
+    hudCache[id] = s;
+    const el = $(id);
+    if (el) el.textContent = s;
+  }
+}
+
 function updateHud(snap) {
   if (!snap || state.screen !== 'match') return;
-  $('score-blue').textContent = snap.score.blue;
-  $('score-red').textContent = snap.score.red;
-  $('hud-mode-badge').textContent = `${snap.teamSize}v${snap.teamSize}`;
-  $('hud-turn').textContent = `Tur ${snap.turnNumber}`;
+  setHudText('score-blue', snap.score.blue);
+  setHudText('score-red', snap.score.red);
+  setHudText('hud-mode-badge', `${snap.teamSize}v${snap.teamSize}`);
+  setHudText('hud-turn', `Tur ${snap.turnNumber}`);
 
   const pill = $('bottom-status-pill');
-  if (pill) {
-    pill.className = `bottom-status-pill phase-${snap.phase}`;
+  const pillCls = `bottom-status-pill phase-${snap.phase}`;
+  if (pill && hudCache.pillCls !== pillCls) {
+    hudCache.pillCls = pillCls;
+    pill.className = pillCls;
   }
   const banner = $('phase-banner');
-  banner.className = `phase-banner phase-${snap.phase}`;
+  const banCls = `phase-banner phase-${snap.phase}`;
+  if (hudCache.banCls !== banCls) {
+    hudCache.banCls = banCls;
+    banner.className = banCls;
+  }
   const phaseLabel =
     snap.phase === 'plan'
       ? 'PLAN!'
@@ -833,10 +856,14 @@ function updateHud(snap) {
         : snap.phase === 'goal'
           ? 'GOL!'
           : 'SONUÇ!';
-  $('phase-text').textContent = phaseLabel;
-  $('phase-time').textContent = snap.phase === 'match_end' ? 'GG!' : snap.phaseTimer.toFixed(1);
+  setHudText('phase-text', phaseLabel);
+  setHudText('phase-time', snap.phase === 'match_end' ? 'GG!' : snap.phaseTimer.toFixed(1));
   const pct = snap.phaseDuration > 0 ? Math.max(0, Math.min(100, (snap.phaseTimer / snap.phaseDuration) * 100)) : 0;
-  $('phase-bar-fill').style.width = `${pct}%`;
+  const pctStr = `${pct.toFixed(1)}%`;
+  if (hudCache.barPct !== pctStr) {
+    hudCache.barPct = pctStr;
+    $('phase-bar-fill').style.width = pctStr;
+  }
 
   if (snap.phase !== 'goal') {
     $('goal-splash').classList.add('hidden');
@@ -916,7 +943,15 @@ function updateHud(snap) {
 
     if (!state.matchStatRecorded && !state.auth.isGuest && state.auth.user?.uid && me) {
       state.matchStatRecorded = true;
-      recordMatchStat(state.auth.user.uid, me.team === winTeam);
+      state.matchCompletedNormally = true;
+      const toCommit = {
+        goals: state.pendingMatchStats.goals,
+        assists: state.pendingMatchStats.assists,
+        won: me.team === winTeam,
+      };
+      // Reset immediately so duplicate writes are impossible
+      state.pendingMatchStats = { goals: 0, assists: 0 };
+      commitCompletedMatchStats(state.auth.user.uid, toCommit);
     }
   }
 }
@@ -1117,6 +1152,9 @@ $('btn-exit-match').addEventListener('click', () => {
   if (state.mode === 'online') {
     net.leaveRoom();
   }
+  // Early quit: discard pending stats completely (zero Firestore writes!)
+  state.pendingMatchStats = { goals: 0, assists: 0 };
+  state.matchCompletedNormally = false;
   state.sim = null;
   state.pingMs = null;
   resetTeamKitTheme();
@@ -1150,6 +1188,8 @@ $('btn-end-menu').addEventListener('click', () => {
 function startTrainingMatch() {
   state.mode = 'training';
   state.pingMs = null;
+  state.pendingMatchStats = { goals: 0, assists: 0 };
+  state.matchCompletedNormally = false;
   state.matchStatRecorded = false;
   state.lastGoalEventKey = '';
   const myKit = sanitizeKitId(state.kitVoteSelected, DEFAULT_TEAM_KITS[state.trainTeam]);
@@ -1178,6 +1218,7 @@ function startTrainingMatch() {
 
 // ==================== MAIN 60 FPS ANIMATION & LOCAL SIMULATION LOOP ====================
 let lastTime = performance.now();
+let lastMenuRenderTime = 0;
 function loop(now) {
   requestAnimationFrame(loop);
   const rawDt = (now - lastTime) / 1000;
@@ -1194,7 +1235,11 @@ function loop(now) {
     const perfEl = $('perf-badge');
     if (perfEl && state.screen === 'match') {
       const ms = state.mode === 'online' && state.pingMs !== null ? state.pingMs : 0;
-      perfEl.textContent = `${state.currentFps} FPS • ${ms} ms`;
+      const perfTxt = `${state.currentFps} FPS • ${ms} ms`;
+      if (hudCache.perfTxt !== perfTxt) {
+        hudCache.perfTxt = perfTxt;
+        perfEl.textContent = perfTxt;
+      }
     }
   }
 
@@ -1216,7 +1261,13 @@ function loop(now) {
     updateHud(snap);
     renderer.syncAndRender(dt, snap, state.localPlayerId, input.previewPlan, 'match');
   } else {
-    renderer.syncAndRender(dt, buildSimSnapshot(menuPreviewSim), null, null, 'menu');
+    // Pause background WebGL diorama while Karakterim 3D modal is open; throttle menus to ~20 FPS
+    const charOpen = !$('character-modal')?.classList.contains('hidden');
+    if (!charOpen && now - lastMenuRenderTime >= 50) {
+      const menuDt = Math.min(0.1, (now - lastMenuRenderTime) / 1000 || 0.05);
+      lastMenuRenderTime = now;
+      renderer.syncAndRender(menuDt, buildSimSnapshot(menuPreviewSim), null, null, 'menu');
+    }
   }
 }
 
@@ -1364,6 +1415,8 @@ async function handleLogoutClick() {
   if (state.lobby || state.mode === 'online') {
     net.leaveRoom();
   }
+  state.pendingMatchStats = { goals: 0, assists: 0 };
+  state.matchCompletedNormally = false;
   state.sim = null;
   state.lobby = null;
   state.pingMs = null;
@@ -1507,7 +1560,7 @@ function initCharPreview3D() {
 function updateCharPreviewMesh() {
   if (!previewScene) return;
   const kitId = sanitizeKitId(state.kitVoteSelected, DEFAULT_TEAM_KITS.blue);
-  const key = `${kitId}|${charDraft.hairStyle}|${charDraft.hairColor}|${charDraft.skinColor}|${charDraft.bootColor}|${charDraft.jerseyNumber}`;
+  const key = `${kitId}|${charDraft.hairStyle}|${charDraft.hairColor}|${charDraft.skinColor}|${charDraft.bootColor}|${charDraft.glasses}|${charDraft.jerseyNumber}`;
   if (previewMesh && previewMeshKey === key) return;
   if (previewMesh) previewScene.remove(previewMesh);
   const built = buildToyCharacterMesh(THREE, {
@@ -1566,6 +1619,24 @@ function renderCharControls() {
         updateCharPreviewMesh();
       });
       hairWrap.appendChild(btn);
+    }
+  }
+
+  const glassesWrap = $('char-glasses-styles');
+  if (glassesWrap) {
+    glassesWrap.innerHTML = '';
+    for (const gs of GLASSES_STYLES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `char-pill${charDraft.glasses === gs.id ? ' active' : ''}`;
+      btn.textContent = gs.label;
+      btn.addEventListener('click', () => {
+        audio.playButton();
+        charDraft.glasses = gs.id;
+        renderCharControls();
+        updateCharPreviewMesh();
+      });
+      glassesWrap.appendChild(btn);
     }
   }
 
@@ -1776,6 +1847,83 @@ $('btn-kit-start')?.addEventListener('click', () => {
   tryEnterMobileFullscreen();
   startTrainingMatch();
 });
+
+// ==================== GLOBAL SERVER LEADERBOARD ("🏆 Sıralama") ====================
+let activeLbTab = 'goals';
+
+function renderLeaderboardRows(rows, category) {
+  const listEl = $('lb-list');
+  const statusEl = $('lb-status');
+  if (!listEl || !statusEl) return;
+  listEl.innerHTML = '';
+
+  if (!rows || rows.length === 0) {
+    statusEl.textContent = 'Henüz sıralamada oyuncu yok. İlk maçı bitir ve zirveye çık!';
+    statusEl.classList.remove('hidden');
+    return;
+  }
+  statusEl.classList.add('hidden');
+
+  const myUid = !state.auth.isGuest ? state.auth.user?.uid : null;
+  rows.forEach((row, idx) => {
+    const rank = idx + 1;
+    const rankBadge = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
+    const isMe = Boolean(myUid && row.uid === myUid);
+    const el = document.createElement('div');
+    el.className = `lb-row${isMe ? ' is-me-row' : ''}`;
+    const mainVal = category === 'assists' ? `🎯 ${row.assists}` : `⚽ ${row.goals}`;
+    const secVal = category === 'assists' ? `⚽ ${row.goals}` : `🎯 ${row.assists}`;
+    el.innerHTML = `
+      <div class="lb-rank">${rankBadge}</div>
+      <div class="lb-name">${row.username}${isMe ? ' (Sen)' : ''}</div>
+      <div class="lb-metrics">
+        <span class="lb-stat-main">${mainVal}</span>
+        <span class="lb-stat-sub">${secVal}</span>
+        <span class="lb-stat-sub">${row.matches}M/${row.wins}G</span>
+      </div>
+    `;
+    listEl.appendChild(el);
+  });
+}
+
+async function loadLeaderboardTab(category) {
+  activeLbTab = category === 'assists' ? 'assists' : 'goals';
+  $('tab-lb-goals')?.classList.toggle('active', activeLbTab === 'goals');
+  $('tab-lb-assists')?.classList.toggle('active', activeLbTab === 'assists');
+  const statusEl = $('lb-status');
+  const listEl = $('lb-list');
+  if (listEl) listEl.innerHTML = '';
+  if (statusEl) {
+    statusEl.textContent = 'Yükleniyor…';
+    statusEl.classList.remove('hidden');
+  }
+  const res = await fetchLeaderboard(activeLbTab);
+  if (!res.ok) {
+    if (statusEl) {
+      statusEl.textContent = res.error;
+      statusEl.classList.remove('hidden');
+    }
+    return;
+  }
+  renderLeaderboardRows(res.rows, activeLbTab);
+}
+
+function openLeaderboardModal() {
+  audio.playButton();
+  $('leaderboard-modal')?.classList.remove('hidden');
+  loadLeaderboardTab(activeLbTab);
+}
+
+function closeLeaderboardModal() {
+  $('leaderboard-modal')?.classList.add('hidden');
+}
+
+$('btn-menu-leaderboard')?.addEventListener('click', openLeaderboardModal);
+$('btn-lobby-leaderboard')?.addEventListener('click', openLeaderboardModal);
+$('btn-lb-close')?.addEventListener('click', () => { audio.playButton(); closeLeaderboardModal(); });
+$('btn-lb-refresh')?.addEventListener('click', () => { audio.playButton(); loadLeaderboardTab(activeLbTab); });
+$('tab-lb-goals')?.addEventListener('click', () => { audio.playButton(); loadLeaderboardTab('goals'); });
+$('tab-lb-assists')?.addEventListener('click', () => { audio.playButton(); loadLeaderboardTab('assists'); });
 
 if (isInAppBrowser()) {
   showLoginError(IN_APP_HELPER_MSG);
