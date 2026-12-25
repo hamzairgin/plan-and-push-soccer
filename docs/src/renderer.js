@@ -460,8 +460,28 @@ export class GameRenderer {
     this._tmpToTarget = new THREE.Vector3();
 
     this.time = 0;
+    this._onViewportChange = () => this.handleResize();
     this.handleResize();
-    window.addEventListener('resize', () => this.handleResize());
+    window.addEventListener('resize', this._onViewportChange);
+    window.addEventListener('orientationchange', this._onViewportChange);
+    document.addEventListener('fullscreenchange', this._onViewportChange);
+    document.addEventListener('webkitfullscreenchange', this._onViewportChange);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', this._onViewportChange);
+      window.visualViewport.addEventListener('scroll', this._onViewportChange);
+    }
+  }
+
+  _getViewportSize() {
+    const rect = this.canvas ? this.canvas.getBoundingClientRect() : null;
+    const vv = window.visualViewport;
+    const w = Math.max(1, Math.round((rect && rect.width) || (vv && vv.width) || window.innerWidth || 1));
+    const h = Math.max(1, Math.round((rect && rect.height) || (vv && vv.height) || window.innerHeight || 1));
+    return { w, h };
+  }
+
+  _isCompactLandscape(w, h) {
+    return h <= 520 && w / h >= 1.35;
   }
 
   _setupLights() {
@@ -494,6 +514,9 @@ export class GameRenderer {
   _applyArenaAtmosphere(arenaId) {
     const isLow = this.graphicsMode === 'low';
     this.scene.background = this.skyTextures[arenaId] || this.skyTextures.sokak;
+    const pageBg = arenaId === 'halisaha' ? '#1b2b44' : arenaId === 'orman' ? '#3b8f39' : '#383d45';
+    document.documentElement.style.backgroundColor = pageBg;
+    document.body.style.backgroundColor = pageBg;
     if (arenaId === 'halisaha') {
       this.scene.fog.color.set('#142540');
       this.scene.fog.near = 95;
@@ -877,7 +900,7 @@ export class GameRenderer {
     // Wide open asphalt run-off extending cleanly behind both stone goals (~28% pitch length per end!)
     const totalStreetL = L + runoff * 2 + 12;
     const outerAsphalt = new THREE.Mesh(
-      new THREE.BoxGeometry(totalStreetL, 1.4, W + 24),
+      new THREE.BoxGeometry(totalStreetL, 1.4, W + 44),
       new THREE.MeshStandardMaterial({ color: 0x383d45, roughness: 0.94 })
     );
     outerAsphalt.position.y = -0.71;
@@ -1111,7 +1134,7 @@ export class GameRenderer {
 
     // Dark surrounding paved apron
     const apron = new THREE.Mesh(
-      new THREE.BoxGeometry(L + 16, 1.4, W + 16),
+      new THREE.BoxGeometry(L + 28, 1.4, W + 32),
       new THREE.MeshStandardMaterial({ color: 0x202c3a, roughness: 0.9 })
     );
     apron.position.y = -0.71;
@@ -1260,7 +1283,7 @@ export class GameRenderer {
 
     // Wide forest clearing meadow floor
     const clearing = new THREE.Mesh(
-      new THREE.BoxGeometry(L + 36, 1.6, W + 32),
+      new THREE.BoxGeometry(L + 36, 1.6, W + 46),
       new THREE.MeshStandardMaterial({ color: 0x3b8f39, roughness: 0.95 })
     );
     clearing.position.y = -0.82;
@@ -1592,8 +1615,9 @@ export class GameRenderer {
 
   _applyViewOffset(w, h) {
     if (this.isMatchMode && (this.rightGutterPx > 0 || this.bottomGutterPx > 0)) {
-      const offsetX = Math.round(this.rightGutterPx * 0.5);
-      const offsetY = Math.round(this.bottomGutterPx * 0.38);
+      const compact = this._isCompactLandscape(w, h);
+      const offsetX = Math.round(this.rightGutterPx * (compact ? 0.48 : 0.5));
+      const offsetY = Math.round(this.bottomGutterPx * (compact ? 0.36 : 0.38));
       this.camera.setViewOffset(w, h, offsetX, offsetY, w, h);
     } else {
       this.camera.clearViewOffset();
@@ -1604,8 +1628,7 @@ export class GameRenderer {
     this.isMatchMode = Boolean(inMatch);
     this.rightGutterPx = this.isMatchMode ? Math.max(0, rightPx) : 0;
     this.bottomGutterPx = this.isMatchMode ? Math.max(0, bottomPx) : 0;
-    const w = Math.max(1, window.innerWidth);
-    const h = Math.max(1, window.innerHeight);
+    const { w, h } = this._getViewportSize();
     this._applyViewOffset(w, h);
     this.camera.updateProjectionMatrix();
     if (this.lastPitchConfig) {
@@ -1614,11 +1637,29 @@ export class GameRenderer {
   }
 
   _updateCameraFraming(pitch) {
-    const w = Math.max(1, this.canvas.clientWidth || window.innerWidth);
-    const h = Math.max(1, this.canvas.clientHeight || window.innerHeight);
+    const { w, h } = this._getViewportSize();
     const aspect = Math.max(0.65, w / h);
     const vFov = (this.camera.fov * Math.PI) / 180;
     const hFov = 2 * Math.atan(Math.tan(vFov * 0.5) * aspect);
+
+    if (this.isMatchMode && this._isCompactLandscape(w, h)) {
+      // Tight mobile landscape framing so the pitch fills ~82%-90% of viewport height cleanly
+      // while keeping both goals & R-GK completely clear of the right-hand controls!
+      const availWFrac = Math.max(0.68, (w - this.rightGutterPx * 0.9) / w);
+      const availHFrac = Math.max(0.75, (h - this.bottomGutterPx * 0.68) / h);
+      const extraRunoff = this.currentArena === 'sokak' ? pitch.halfL * 0.06 : 0;
+      const halfSpanX = pitch.halfL + (pitch.goalDepth || 2.8) + 0.95 + extraRunoff;
+      const halfSpanZ = pitch.halfW + 1.65;
+      const elev = 0.86;
+      const distX = (halfSpanX / availWFrac) / Math.tan(hFov * 0.5);
+      const distZ = ((halfSpanZ * Math.sin(elev)) / (availHFrac * 0.87)) / Math.tan(vFov * 0.5);
+      const dist = Math.max(distX, distZ);
+      this.baseCamPos.set(0, dist * Math.sin(elev), dist * Math.cos(elev));
+      this.baseCamTarget.set(0, -0.35, 0.35);
+      this.camera.position.copy(this.baseCamPos);
+      this.camera.lookAt(this.baseCamTarget);
+      return;
+    }
 
     const availWFrac = this.isMatchMode ? Math.max(0.55, (w - this.rightGutterPx) / w) : 1.0;
     const availHFrac = this.isMatchMode ? Math.max(0.58, (h - this.bottomGutterPx - 14) / h) : 1.0;
@@ -1642,8 +1683,7 @@ export class GameRenderer {
   }
 
   handleResize() {
-    const w = Math.max(1, window.innerWidth);
-    const h = Math.max(1, window.innerHeight);
+    const { w, h } = this._getViewportSize();
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this._applyViewOffset(w, h);
@@ -2274,8 +2314,8 @@ export class GameRenderer {
       return;
     }
     this.labelLayer.style.display = 'block';
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const { w, h } = this._getViewportSize();
+    const compact = this._isCompactLandscape(w, h);
     const seen = new Set();
     const v = this._tmpProj;
 
@@ -2283,6 +2323,7 @@ export class GameRenderer {
     this.camera.getWorldDirection(camDir);
     const toTarget = this._tmpToTarget;
 
+    const visibleItems = [];
     for (const p of snapshot.players) {
       seen.add(p.id);
       let el = this.labelEls.get(p.id);
@@ -2297,7 +2338,8 @@ export class GameRenderer {
       el.className = `player-tag ${p.team}${isYou ? ' is-you' : ''}${p.role === 'gk' ? ' is-gk' : ''}`;
       el.textContent = isYou ? (p.role === 'gk' ? 'YOU • GK' : 'YOU') : p.name;
 
-      v.set(p.x, p.role === 'gk' ? 2.5 : 2.38, p.z);
+      const labelY = p.role === 'gk' ? (compact ? 2.35 : 2.5) : (compact ? 2.2 : 2.38);
+      v.set(p.x, labelY, p.z);
       toTarget.subVectors(v, this.camera.position);
       const inFront = toTarget.dot(camDir) > 0.2;
       v.project(this.camera);
@@ -2307,8 +2349,34 @@ export class GameRenderer {
         el.style.display = 'block';
         const sx = (v.x * 0.5 + 0.5) * w;
         const sy = (-v.y * 0.5 + 0.5) * h;
-        el.style.transform = `translate(-50%, -100%) translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+        visibleItems.push({ el, sx, sy, isYou });
       }
+    }
+
+    // Lock YOU first, then gently separate overlapping neighbor labels vertically
+    visibleItems.sort((a, b) => (a.isYou === b.isYou ? a.sy - b.sy : a.isYou ? -1 : 1));
+    const minDx = compact ? 38 : 50;
+    const minDy = compact ? 14 : 18;
+    const placed = [];
+    for (const item of visibleItems) {
+      let px = item.sx;
+      let py = item.sy;
+      if (!item.isYou) {
+        for (let iter = 0; iter < 3; iter++) {
+          let nudged = false;
+          for (const other of placed) {
+            if (Math.abs(px - other.x) < minDx && Math.abs(py - other.y) < minDy) {
+              const dir = py >= other.y ? 1 : -1;
+              py = other.y + dir * minDy;
+              nudged = true;
+            }
+          }
+          if (!nudged) break;
+        }
+      }
+      py = Math.max(16, Math.min(h - 6, py));
+      placed.push({ x: px, y: py });
+      item.el.style.transform = `translate(-50%, -100%) translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
     }
 
     for (const [id, el] of this.labelEls.entries()) {

@@ -1,9 +1,9 @@
 {
-  "name": "Plan & Push Soccer 3D",
+  "name": "Plan & Push Soccer",
   "short_name": "Plan & Push",
   "start_url": "./",
-  "display": "standalone",
+  "display": "fullscreen",
   "orientation": "landscape",
-  "background_color": "#6bc7ff",
-  "theme_color": "#2589ff"
+  "background_color": "#0d1b2a",
+  "theme_color": "#0d1b2a"
 }

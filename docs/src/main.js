@@ -91,30 +91,93 @@ function syncRendererLayout() {
   if (state.screen === 'match') {
     const dock = $('hud-right-dock');
     const pill = $('bottom-status-pill');
-    const dockW = dock ? Math.ceil(dock.getBoundingClientRect().width) + 18 : 190;
-    const pillH = pill ? Math.ceil(pill.getBoundingClientRect().height) + 14 : 52;
+    const dockRect = dock ? dock.getBoundingClientRect() : null;
+    const dockW =
+      dockRect && dockRect.width > 0
+        ? Math.ceil(Math.max(dockRect.width + 14, window.innerWidth - dockRect.left + 6))
+        : 170;
+    const pillH = pill ? Math.ceil(pill.getBoundingClientRect().height) + 12 : 46;
     renderer.setLayoutInsets(true, dockW, pillH);
   } else {
     renderer.setLayoutInsets(false, 0, 0);
   }
 }
 
-window.addEventListener('resize', () => {
+function getFullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+function isFullscreenSupported() {
+  const el = document.documentElement;
+  return Boolean(el.requestFullscreen || el.webkitRequestFullscreen);
+}
+
+let fsHintTimer = null;
+function updateFullscreenButton() {
+  const btn = $('btn-fullscreen');
+  if (!btn) return;
+  const active = Boolean(getFullscreenElement());
+  btn.textContent = active ? '⛶ Küçült' : '⛶ Tam Ekran';
+  btn.classList.toggle('is-active', active);
+}
+
+function tryEnterMobileFullscreen() {
+  if (!isTouchOrMobile() || getFullscreenElement() || !isFullscreenSupported()) return;
+  try {
+    const el = document.documentElement;
+    const fn = el.requestFullscreen || el.webkitRequestFullscreen;
+    const res = fn.call(el, { navigationUI: 'hide' });
+    if (res && typeof res.catch === 'function') res.catch(() => {});
+  } catch {}
+}
+
+function toggleFullscreen() {
+  const btn = $('btn-fullscreen');
+  if (!isFullscreenSupported()) {
+    if (btn) {
+      btn.textContent = 'Ana Ekrana Ekle';
+      clearTimeout(fsHintTimer);
+      fsHintTimer = setTimeout(updateFullscreenButton, 2200);
+    }
+    return;
+  }
+  try {
+    if (getFullscreenElement()) {
+      const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+      const res = exitFn?.call(document);
+      if (res && typeof res.catch === 'function') res.catch(() => {});
+    } else {
+      const el = document.documentElement;
+      const reqFn = el.requestFullscreen || el.webkitRequestFullscreen;
+      const res = reqFn.call(el, { navigationUI: 'hide' });
+      if (res && typeof res.catch === 'function') res.catch(() => {});
+    }
+  } catch {}
+}
+
+function handleViewportUpdate() {
   updateOrientationOverlay();
+  renderer.handleResize();
   syncRendererLayout();
-});
+}
+
+window.addEventListener('resize', handleViewportUpdate);
 window.addEventListener('orientationchange', () => {
-  setTimeout(() => {
-    updateOrientationOverlay();
-    renderer.handleResize();
-    syncRendererLayout();
-  }, 120);
+  setTimeout(handleViewportUpdate, 120);
 });
-screen.orientation?.addEventListener?.('change', () => {
-  updateOrientationOverlay();
-  syncRendererLayout();
+window.visualViewport?.addEventListener('resize', handleViewportUpdate);
+window.visualViewport?.addEventListener('scroll', handleViewportUpdate);
+screen.orientation?.addEventListener?.('change', handleViewportUpdate);
+document.addEventListener('fullscreenchange', () => {
+  updateFullscreenButton();
+  setTimeout(handleViewportUpdate, 80);
+});
+document.addEventListener('webkitfullscreenchange', () => {
+  updateFullscreenButton();
+  setTimeout(handleViewportUpdate, 80);
 });
 updateOrientationOverlay();
+updateFullscreenButton();
 
 // ==================== COLLAPSIBLE SETTINGS DRAWER ====================
 const settingsWrapper = $('settings-wrapper');
@@ -857,6 +920,7 @@ $('btn-train-back').addEventListener('click', () => {
 $('btn-train-start').addEventListener('click', () => {
   audio.unlock();
   audio.playWhistle();
+  tryEnterMobileFullscreen();
   startTrainingMatch();
 });
 
@@ -895,6 +959,7 @@ $('btn-lobby-leave').addEventListener('click', () => {
 });
 $('btn-lobby-start').addEventListener('click', () => {
   audio.playButton();
+  tryEnterMobileFullscreen();
   net.startMatch();
 });
 
@@ -921,6 +986,11 @@ $('btn-gk-dive')?.addEventListener('click', () => {
   input.triggerGkDive();
 });
 
+$('btn-fullscreen')?.addEventListener('click', () => {
+  audio.playButton();
+  toggleFullscreen();
+});
+
 $('btn-mute').addEventListener('click', () => {
   const muted = audio.toggleMute();
   const btn = $('btn-mute');
@@ -943,6 +1013,7 @@ $('btn-exit-match').addEventListener('click', () => {
 
 $('btn-end-rematch').addEventListener('click', () => {
   audio.playButton();
+  tryEnterMobileFullscreen();
   $('end-screen').classList.add('hidden');
   state.lastShownEnd = false;
   if (state.mode === 'online') {
