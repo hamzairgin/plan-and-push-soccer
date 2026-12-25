@@ -94,18 +94,18 @@ export const PHYSICS = {
   // Speeds (world units per second)
   PLAYER_RUN_SPEED: 7.8,
   PLAYER_DRIBBLE_SPEED: 6.6,
-  PASS_MIN_SPEED: 10.0,
-  PASS_MAX_SPEED: 19.5,
+  PASS_MIN_SPEED: 7.2,
+  PASS_MAX_SPEED: 13.8,
   SHOT_MIN_SPEED: 16.5,
   SHOT_MAX_SPEED: 30.0,
 
-  // Goalkeeper curved arc rail physics (balanced ~41% slower slide with smooth inertia & full-body dive)
+  // Goalkeeper curved arc rail physics (balanced ~41% slower slide with smooth inertia & in-place sideways lean)
   GK_SPEED: 8.6,
-  GK_DIVE_SPEED: 16.5,
-  GK_DIVE_DURATION: 0.34,
-  GK_RECOVER_DURATION: 0.26,
-  GK_DIVE_COOLDOWN: 1.35,
-  GK_ARC_BULGE_RATIO: 0.42,
+  GK_DIVE_SPEED: 0,
+  GK_DIVE_DURATION: 0.42,
+  GK_RECOVER_DURATION: 0.2,
+  GK_DIVE_COOLDOWN: 1.15,
+  GK_ARC_BULGE_RATIO: 0.1,
   GK_ACCEL: 32.0,
   GK_DECEL: 26.0,
   GK_AI_REACTION_DELAY: 0.2,

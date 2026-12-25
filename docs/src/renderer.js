@@ -2071,23 +2071,24 @@ export class GameRenderer {
           rig.position.y = 0;
           rig.scale.set(0.95, 0.72, 1.48);
         } else {
-          // Full horizontal outstretched dive parallel to the ground along the arc!
+          // Anchored sideways lean (~58 deg) toward the pressed side without lunging/dashing
           const localDiveSign = (p.team === 'red' ? -1 : 1) * Math.sign(p.gkDiveDir);
-          rig.rotation.x = localDiveSign * 1.42;
-          rig.position.y = 0.56;
-          rig.scale.set(1.02, 1.18, 1.08);
+          const ease = clamp(((PHYSICS.GK_DIVE_DURATION || 0.42) - p.gkDiveTimer) / 0.08, 0.35, 1);
+          rig.rotation.x = localDiveSign * 1.02 * ease;
+          rig.position.y = 0.06;
+          rig.scale.set(1.0, 1.06, 1.05);
         }
       } else if (p.gkRecoverTimer > 0) {
-        // Brief stand-up recovery after landing
-        const frac = clamp(p.gkRecoverTimer / (PHYSICS.GK_RECOVER_DURATION || 0.26), 0, 1);
+        // Brief smooth recovery returning upright
+        const frac = clamp(p.gkRecoverTimer / (PHYSICS.GK_RECOVER_DURATION || 0.2), 0, 1);
         if (p.gkDiveDir === 0) {
           rig.rotation.x = 0;
           rig.scale.set(1, 1 - 0.25 * frac, 1 + 0.35 * frac);
         } else {
           const localDiveSign = (p.team === 'red' ? -1 : 1) * Math.sign(p.gkDiveDir);
-          rig.rotation.x = localDiveSign * 1.42 * frac;
-          rig.position.y = 0.56 * frac;
-          rig.scale.set(1, 1 + 0.12 * frac, 1);
+          rig.rotation.x = localDiveSign * 1.02 * frac;
+          rig.position.y = 0.06 * frac;
+          rig.scale.set(1, 1 + 0.06 * frac, 1);
         }
       } else {
         rig.rotation.x = 0;

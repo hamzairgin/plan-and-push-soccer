@@ -751,11 +751,12 @@ export class MatchSimulation {
       let desiredVz = 0;
       let rate = PHYSICS.GK_DECEL;
       if (gk.gkDiveTimer > 0) {
+        // Anchored in-place sideways lean along the arc — no lateral/forward lunge burst
         gk.gkDiveTimer = Math.max(0, gk.gkDiveTimer - dt);
-        desiredVz = gk.gkDiveDir * PHYSICS.GK_DIVE_SPEED;
-        rate = PHYSICS.GK_ACCEL * 2.6;
+        desiredVz = 0;
+        rate = PHYSICS.GK_DECEL * 3.0;
         if (gk.gkDiveTimer <= 0) {
-          gk.gkRecoverTimer = PHYSICS.GK_RECOVER_DURATION || 0.26;
+          gk.gkRecoverTimer = PHYSICS.GK_RECOVER_DURATION || 0.2;
         }
       } else if ((gk.gkRecoverTimer || 0) > 0) {
         gk.gkRecoverTimer = Math.max(0, gk.gkRecoverTimer - dt);
@@ -1100,7 +1101,7 @@ export class MatchSimulation {
       let minDist;
 
       if (gk.gkDiveTimer > 0) {
-        // Horizontal full-body outstretched dive capsule along the arc tangent!
+        // In-place sideways lean save hitbox extended slightly on the leaned side along the arc tangent
         const arc = evalGkArc(this.pitch, gk.team, gk.z);
         let ax, az, bx, bz;
         if (gk.gkDiveDir === 0) {
@@ -1111,15 +1112,15 @@ export class MatchSimulation {
           bz = gk.z + arc.tz * 0.65;
         } else {
           const d = Math.sign(gk.gkDiveDir);
-          ax = gk.x - arc.tx * d * 0.35;
-          az = gk.z - arc.tz * d * 0.35;
-          bx = gk.x + arc.tx * d * 1.15;
-          bz = gk.z + arc.tz * d * 1.15;
+          ax = gk.x - arc.tx * d * 0.15;
+          az = gk.z - arc.tz * d * 0.15;
+          bx = gk.x + arc.tx * d * 1.12;
+          bz = gk.z + arc.tz * d * 1.12;
         }
         dist = minDistToSegment(ax, az, bx, bz, this.ball.x, this.ball.z);
         dx = this.ball.x - gk.x;
         dz = this.ball.z - gk.z;
-        minDist = PHYSICS.BALL_RADIUS + gk.radius * 0.92;
+        minDist = PHYSICS.BALL_RADIUS + gk.radius * 0.94;
       } else {
         dx = this.ball.x - gk.x;
         dz = this.ball.z - gk.z;
@@ -1733,9 +1734,24 @@ export class MatchSimulation {
     return this._buildBotMovePlan(bot, dest, dest.x - bot.x, dest.z - bot.z);
   }
 
+  _getHumanHalfSign(teamOutfield) {
+    const humans = (teamOutfield || []).filter((p) => !p.isBot && p.role === 'outfield');
+    if (humans.length === 0) return 0;
+    const h = humans[0];
+    const refZ =
+      h.plan && h.plan.p2 && (h.plan.action === 'move' || h.plan.action === 'dribble')
+        ? h.plan.p2.z
+        : h.z;
+    if (Math.abs(refZ) < 0.35) {
+      return h.z < 0 ? -1 : h.z > 0 ? 1 : 0;
+    }
+    return refZ < 0 ? -1 : 1;
+  }
+
   _aiPlanSupport(bot, ctx, chosenTargets) {
-    const { attackDir, pitchLen, ballPred, chaser, oppOutfield, oppTeamHasBall } = ctx;
+    const { attackDir, pitchLen, ballPred, chaser, oppOutfield, oppTeamHasBall, teamOutfield } = ctx;
     const origin = chaser || { x: ballPred.x, z: ballPred.z };
+    const humanHalf = this._getHumanHalfSign(teamOutfield);
 
     // Pressure-adaptive support distance:
     // High opponent pressure -> close short escape pass (15%–22% pitch length)
@@ -1790,12 +1806,21 @@ export class MatchSimulation {
 
       const travel = dist2D(bot.x, bot.z, cand.x, cand.z);
       const idealDist = Math.abs(distFromOrigin - laneDist);
+      const humanHalfBonus =
+        humanHalf !== 0
+          ? cand.z * humanHalf < -0.6
+            ? 2.4
+            : cand.z * humanHalf > 0.6
+              ? -3.5
+              : 0
+          : 0;
       const score =
         Math.min(laneClear, 5.5) * 2.4 +
         Math.min(oppClear, 6.0) * 1.3 +
         Math.min(mateSpacing, 6.0) * 0.9 -
         idealDist * 0.65 -
         travel * 0.22 +
+        humanHalfBonus +
         ((cand.x - origin.x) * attackDir > 0 && !oppTeamHasBall ? 1.1 : 0);
 
       if (score > bestScore) {
@@ -1804,17 +1829,19 @@ export class MatchSimulation {
       }
     }
 
+    const fallbackHalf = humanHalf !== 0 ? -humanHalf : (bot.z >= 0 ? 1 : -1);
     const finalDest = bestDest || {
       x: clamp(origin.x + forwardBias, -padX, padX),
-      z: clamp((bot.z >= 0 ? 1 : -1) * this.pitch.halfW * 0.52, -padZ, padZ),
+      z: clamp(fallbackHalf * this.pitch.halfW * 0.52, -padZ, padZ),
     };
-    return this._buildBotMovePlan(bot, finalDest, attackDir, bot.z >= 0 ? 0.5 : -0.5);
+    return this._buildBotMovePlan(bot, finalDest, attackDir, fallbackHalf * 0.5);
   }
 
   _aiPlanRunner(bot, ctx, chosenTargets) {
-    const { attackDir, oppGoalX, oppOutfield, ballPred, oppTeamHasBall } = ctx;
+    const { attackDir, oppGoalX, oppOutfield, ballPred, oppTeamHasBall, teamOutfield } = ctx;
     const padX = this.pitch.halfL - 2.3;
     const padZ = this.pitch.halfW - 1.5;
+    const humanHalf = this._getHumanHalfSign(teamOutfield);
 
     // Identify opponent's deepest outfield defender
     let deepestOppX = oppGoalX - attackDir * 4.5;
@@ -1824,17 +1851,22 @@ export class MatchSimulation {
         .sort((a, b) => (b.x - a.x) * attackDir)[0].x;
     }
 
-    // Choose weak/unmarked lateral flank opposite Role 2's chosen support spot
+    // Choose opposite half (weak side) from the human player so runner never crowds YOU!
     const supportTarget = chosenTargets.find((t) => t.role === 'support' || t.role === 'hybrid_3v3');
-    let oppTopCount = 0;
-    let oppBotCount = 0;
-    for (const o of oppOutfield) {
-      if (o.z < 0) oppTopCount += 1;
-      else oppBotCount += 1;
-    }
-    let flankSign = oppTopCount <= oppBotCount ? -1 : 1;
-    if (supportTarget && Math.abs(supportTarget.z) > 1.2) {
-      flankSign = -Math.sign(supportTarget.z);
+    let flankSign;
+    if (humanHalf !== 0) {
+      flankSign = -humanHalf;
+    } else {
+      let oppTopCount = 0;
+      let oppBotCount = 0;
+      for (const o of oppOutfield) {
+        if (o.z < 0) oppTopCount += 1;
+        else oppBotCount += 1;
+      }
+      flankSign = oppTopCount <= oppBotCount ? -1 : 1;
+      if (supportTarget && Math.abs(supportTarget.z) > 1.2) {
+        flankSign = -Math.sign(supportTarget.z);
+      }
     }
 
     // When defending deep, hold a smart counter-attacking outlet past midfield on the weak side
@@ -1852,12 +1884,18 @@ export class MatchSimulation {
 
     let dest = {
       x: clamp(targetX, -padX, padX),
-      z: clamp(flankSign * this.pitch.halfW * 0.56, -padZ, padZ),
+      z: clamp(flankSign * this.pitch.halfW * 0.58, -padZ, padZ),
     };
 
-    // Keep wide separation from Role 2 support player
+    // Keep wide separation from Role 2 support player without flipping back into the human's half
     if (supportTarget && dist2D(dest.x, dest.z, supportTarget.x, supportTarget.z) < 5.0) {
-      dest.z = clamp(-Math.sign(supportTarget.z || 1) * this.pitch.halfW * 0.62, -padZ, padZ);
+      if (humanHalf !== 0) {
+        const shiftX = (dest.x >= supportTarget.x ? 1 : -1) * 4.2;
+        dest.x = clamp(dest.x + shiftX, -padX, padX);
+        dest.z = clamp(flankSign * this.pitch.halfW * 0.62, -padZ, padZ);
+      } else {
+        dest.z = clamp(-Math.sign(supportTarget.z || 1) * this.pitch.halfW * 0.62, -padZ, padZ);
+      }
     }
 
     return this._buildBotMovePlan(bot, dest, attackDir, flankSign * 0.4);
@@ -2036,17 +2074,21 @@ export class MatchSimulation {
     for (const mate of mates) {
       const isFtsReady = mate.plan?.action === 'first_time_shot';
       // Exception: pass directly to stationary foot if receiver armed Gelişine Şut;
-      // otherwise predictively pass ahead to their drawn/planned arrow endpoint!
-      const leadX = isFtsReady
-        ? mate.x
-        : mate.plan?.p2
-          ? lerp(mate.x, mate.plan.p2.x, 0.92)
-          : mate.x + attackDir * 1.5;
-      const leadZ = isFtsReady
-        ? mate.z
-        : mate.plan?.p2
-          ? lerp(mate.z, mate.plan.p2.z, 0.92)
-          : mate.z;
+      // otherwise velocity-match lead passes (halfway 45%–54% on long runs >= 4.0 so slower passes arrive cleanly mid-run!)
+      let leadX = mate.x + attackDir * 1.5;
+      let leadZ = mate.z;
+      if (isFtsReady) {
+        leadX = mate.x;
+        leadZ = mate.z;
+      } else if (mate.plan?.p2) {
+        const runDist = dist2D(mate.x, mate.z, mate.plan.p2.x, mate.plan.p2.z);
+        const leadFrac =
+          runDist >= 4.0
+            ? clamp(0.54 - (runDist - 4.0) * 0.02, 0.45, 0.54)
+            : clamp(0.68 - runDist * 0.04, 0.52, 0.68);
+        leadX = lerp(mate.x, mate.plan.p2.x, leadFrac);
+        leadZ = lerp(mate.z, mate.plan.p2.z, leadFrac);
+      }
       const target = {
         x: clamp(leadX, -this.pitch.halfL + 1.8, this.pitch.halfL - 1.8),
         z: clamp(leadZ, -this.pitch.halfW + 1.5, this.pitch.halfW - 1.5),

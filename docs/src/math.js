@@ -366,8 +366,8 @@ export function evalGkArc(pitch, team, zInput = 0) {
   const maxZ = Math.max(0.8, pitch.goalHalfW - PHYSICS.GK_RADIUS * 0.65);
   const z = clamp(Number(zInput) || 0, -maxZ, maxZ);
   const u = z / maxZ; // [-1, 1]
-  const edgeInset = Math.max(0.55, pitch.gkInset * 0.55);
-  const arcBulge = Math.min(2.15, pitch.penaltyL * (PHYSICS.GK_ARC_BULGE_RATIO || 0.42));
+  const edgeInset = Math.max(0.48, pitch.gkInset * 0.45);
+  const arcBulge = clamp(pitch.penaltyL * (PHYSICS.GK_ARC_BULGE_RATIO || 0.1), 0.4, 0.58);
   const x = sign * (pitch.halfL - edgeInset - arcBulge * (1 - u * u));
 
   // Derivative dx/dz along increasing z
