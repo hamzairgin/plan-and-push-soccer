@@ -171,7 +171,7 @@ export class PeerMultiplayer {
     this._cleanupPeer();
     this.isHost = true;
     this.clientId = 'host';
-    this.myName = (name || 'Host').trim().slice(0, 14) || 'Host';
+    this.myName = (name || 'Host').trim().slice(0, 16) || 'Host';
     this.teamSize = clamp(Math.round(Number(teamSize) || 3), 2, 5);
     this.arena = sanitizeArenaId(arena);
     this.fillBots = true;
@@ -337,7 +337,7 @@ export class PeerMultiplayer {
     }
 
     if (msg.type === 'hello' || msg.type === 'set_name') {
-      const clean = String(msg.name || '').trim().slice(0, 14) || (g ? g.name : 'Friend');
+      const clean = String(msg.name || '').trim().slice(0, 16) || (g ? g.name : 'Friend');
       if (g) g.name = clean;
       const slot = this._findClientSlot(cid);
       if (slot) slot.info.name = clean;
@@ -663,7 +663,7 @@ export class PeerMultiplayer {
     this._cleanupPeer();
     this.isHost = false;
     this.roomCode = code;
-    this.myName = (name || 'Friend').trim().slice(0, 14) || 'Friend';
+    this.myName = (name || 'Friend').trim().slice(0, 16) || 'Friend';
     this._status(`Connecting to room ${code}…`);
 
     const peer = new window.Peer({
@@ -764,7 +764,7 @@ export class PeerMultiplayer {
 
   // ==================== UNIFIED ACTIONS (HOST OR GUEST) ====================
   setName(name) {
-    const clean = String(name || '').trim().slice(0, 14) || 'Striker';
+    const clean = String(name || '').trim().slice(0, 16) || 'Striker';
     this.myName = clean;
     if (this.isHost) {
       const slot = this._findClientSlot('host');

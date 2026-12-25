@@ -1389,3 +1389,229 @@ html, body {
   .game-title { font-size: 34px; }
   .mode-buttons, .row-two, .online-top-row, .teams-grid { grid-template-columns: 1fr; }
 }
+
+/* ========== AUTH LOADING, LOGIN, USERNAME SETUP & ACCOUNT BAR ========== */
+.auth-loading-card {
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 26px 24px;
+  text-align: center;
+}
+.auth-spinner {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 4px solid #d5e4f5;
+  border-top-color: var(--blue);
+  animation: authSpin 0.8s linear infinite;
+}
+@keyframes authSpin {
+  to { transform: rotate(360deg); }
+}
+.auth-loading-text {
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--ink);
+}
+
+.login-card {
+  width: 440px;
+  text-align: center;
+}
+.auth-title {
+  margin-bottom: 12px;
+}
+.invite-pill {
+  display: inline-block;
+  background: #e7f5ff;
+  border: 2px solid #74c0fc;
+  color: #1864ab;
+  font-size: 12px;
+  font-weight: 900;
+  padding: 6px 12px;
+  border-radius: 999px;
+  margin-bottom: 12px;
+}
+.auth-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 14px 0 12px;
+}
+.google-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 13px 18px;
+  border-radius: 16px;
+  border: 3px solid #d7e4f2;
+  background: #ffffff;
+  color: #1f2937;
+  font-size: 16px;
+  font-weight: 900;
+  cursor: pointer;
+  box-shadow: 0 5px 0 #cbd9e6;
+  transition: transform 0.1s, background 0.12s;
+}
+.google-btn:hover { background: #f8fbff; transform: translateY(-1px); }
+.google-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #cbd9e6; }
+.google-btn:disabled, .guest-btn:disabled { opacity: 0.65; cursor: default; transform: none; }
+.google-icon {
+  width: 21px;
+  height: 21px;
+  flex-shrink: 0;
+}
+.guest-btn {
+  width: 100%;
+  padding: 12px 18px;
+  font-size: 15px;
+}
+.auth-note {
+  font-size: 12px;
+  font-weight: 700;
+  color: #5b7290;
+  line-height: 1.38;
+  background: #f2f7fc;
+  border-radius: 12px;
+  padding: 8px 12px;
+}
+
+.username-card {
+  width: 440px;
+  text-align: center;
+}
+.username-sub {
+  margin: 0 0 14px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #5b7290;
+}
+.username-input-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.username-input-row input {
+  width: 100%;
+  border: 3px solid #d4e0ec;
+  border-radius: 14px;
+  padding: 11px 58px 11px 14px;
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--ink);
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.username-input-row input:focus { border-color: var(--blue); }
+.username-counter {
+  position: absolute;
+  right: 12px;
+  font-size: 11px;
+  font-weight: 900;
+  color: #6b819c;
+  pointer-events: none;
+}
+.username-hint {
+  margin-top: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #647c99;
+  text-align: left;
+}
+
+.account-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: #eef5fc;
+  border: 2px solid #d7e4f2;
+  border-radius: 14px;
+  padding: 6px 10px;
+  margin-bottom: 12px;
+}
+.account-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.account-name {
+  font-size: 13px;
+  font-weight: 950;
+  color: var(--ink);
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-badge {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.account-badge.google { background: #d3f9d8; color: #0b7285; }
+.account-badge.guest { background: #fff3bf; color: #8c5a00; }
+.account-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.upgrade-google-btn {
+  border: 2px solid #74c0fc;
+  background: #ffffff;
+  color: #1864ab;
+  font-size: 11px;
+  font-weight: 900;
+  padding: 4px 9px;
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.upgrade-google-btn:hover { background: #e7f5ff; }
+.logout-btn {
+  border: 2px solid #ffa8a8;
+  background: #fff5f5;
+  color: #c92a2a;
+  font-size: 11px;
+  font-weight: 900;
+  padding: 4px 9px;
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.logout-btn:hover { background: #ffe3e3; }
+.lobby-guest-note {
+  background: #fff9db;
+  border: 1.5px solid #ffe066;
+  color: #6b5300;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 6px 10px;
+  border-radius: 10px;
+  margin-bottom: 10px;
+}
+
+@media (max-height: 520px) {
+  .login-card, .username-card {
+    width: min(460px, 92vw);
+    padding: 12px 18px;
+  }
+  .auth-title { font-size: 26px; margin-bottom: 8px; }
+  .auth-buttons { margin: 8px 0; gap: 7px; }
+  .google-btn, .guest-btn { padding: 9px 14px; font-size: 14px; }
+  .auth-note { font-size: 10.5px; padding: 6px 10px; }
+  .account-bar { padding: 4px 8px; margin-bottom: 8px; }
+  .username-sub { font-size: 11.5px; margin-bottom: 8px; }
+  .username-input-row input { padding: 8px 54px 8px 12px; font-size: 14px; }
+  .lobby-guest-note { font-size: 10.5px; padding: 4px 8px; margin-bottom: 6px; }
+}

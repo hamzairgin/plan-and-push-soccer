@@ -17,9 +17,89 @@
   <canvas id="game-canvas"></canvas>
   <div id="label-layer"></div>
 
+  <!-- ========== AUTH LOADING OVERLAY ========== -->
+  <div id="auth-loading-screen" class="overlay">
+    <div class="auth-loading-card glass-panel">
+      <div class="auth-spinner" aria-hidden="true"></div>
+      <div class="auth-loading-text">Oturum kontrol ediliyor…</div>
+    </div>
+  </div>
+
+  <!-- ========== LOGIN OVERLAY ========== -->
+  <div id="login-screen" class="overlay hidden">
+    <div class="login-card glass-panel">
+      <div class="title-badge">3D SIMULTANEOUS ARCADE SOCCER</div>
+      <h1 class="game-title auth-title">PLAN <span class="amp">&amp;</span> PUSH<span class="sub-word">SOCCER</span></h1>
+      <div id="login-invite-banner" class="invite-pill hidden">🔗 Oda davetine katılmak için giriş yapın</div>
+
+      <div class="auth-buttons">
+        <button id="btn-google-login" class="google-btn" type="button">
+          <svg class="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+            <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/>
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+          </svg>
+          <span>Google ile Giriş Yap</span>
+        </button>
+
+        <button id="btn-guest-login" class="sec-btn guest-btn" type="button">
+          👤 Misafir Olarak Devam Et
+        </button>
+      </div>
+
+      <div class="auth-note">
+        Karakter özelleştirme ve kalıcı gol/asist istatistikleri için Google hesabı gerekir.
+      </div>
+      <div id="login-error" class="error-toast hidden"></div>
+    </div>
+  </div>
+
+  <!-- ========== FIRST-TIME USERNAME SETUP MODAL ========== -->
+  <div id="username-screen" class="overlay hidden">
+    <div class="username-card glass-panel">
+      <div class="title-badge">YENİ OYUNCU</div>
+      <h2 class="modal-title" style="margin-bottom:6px;">Kullanıcı Adını Seç</h2>
+      <p class="username-sub">Sahada ve sıralamada görünecek benzersiz adını belirle.</p>
+
+      <form id="username-form" autocomplete="off">
+        <div class="username-input-row">
+          <input
+            id="username-setup-input"
+            type="text"
+            minlength="3"
+            maxlength="16"
+            placeholder="örn. Golcu_10"
+            spellcheck="false"
+            autocapitalize="none"
+            required
+          />
+          <span id="username-char-count" class="username-counter">0/16</span>
+        </div>
+        <div class="username-hint">3–16 karakter • Türkçe/Latin harf, rakam ve alt çizgi (_)</div>
+        <div id="username-error" class="error-toast hidden"></div>
+        <div class="modal-actions">
+          <button id="btn-username-signout" class="sec-btn" type="button">Çıkış Yap</button>
+          <button id="btn-username-submit" class="cta-btn btn-emerald small-cta" type="submit">Kaydet ve Devam Et</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- ========== MAIN MENU OVERLAY ========== -->
-  <div id="menu-screen" class="overlay">
+  <div id="menu-screen" class="overlay hidden">
     <div class="menu-card glass-panel">
+      <div class="account-bar menu-account-bar">
+        <div class="account-info">
+          <span id="menu-account-name" class="account-name">—</span>
+          <span id="menu-account-badge" class="account-badge guest">Misafir</span>
+        </div>
+        <div class="account-actions">
+          <button id="btn-menu-upgrade-google" class="upgrade-google-btn hidden" type="button">Google ile Giriş Yap</button>
+          <button id="btn-menu-logout" class="logout-btn" type="button">Çıkış Yap</button>
+        </div>
+      </div>
+
       <div class="title-badge">3D SIMULTANEOUS ARCADE SOCCER</div>
       <h1 class="game-title">PLAN <span class="amp">&amp;</span> PUSH<span class="sub-word">SOCCER</span></h1>
 
@@ -124,7 +204,7 @@
       <div class="online-top-row">
         <div class="input-group">
           <label for="player-name-input">NICKNAME</label>
-          <input id="player-name-input" type="text" maxlength="14" value="Striker" placeholder="Your name" />
+          <input id="player-name-input" type="text" maxlength="16" value="Striker" placeholder="Adın" />
         </div>
         <div class="input-group">
           <label for="room-code-input">JOIN BY ROOM CODE</label>
@@ -189,9 +269,24 @@
         </div>
       </div>
 
+      <div class="account-bar lobby-account-bar">
+        <div class="account-info">
+          <span id="lobby-account-name" class="account-name">—</span>
+          <span id="lobby-account-badge" class="account-badge guest">Misafir</span>
+        </div>
+        <div class="account-actions">
+          <button id="btn-lobby-upgrade-google" class="upgrade-google-btn hidden" type="button">Google ile Giriş Yap</button>
+          <button id="btn-lobby-logout" class="logout-btn" type="button">Çıkış Yap</button>
+        </div>
+      </div>
+
+      <div id="lobby-guest-note" class="lobby-guest-note hidden">
+        Karakter özelleştirme ve kalıcı gol/asist istatistikleri için Google hesabı gerekir.
+      </div>
+
       <div class="lobby-name-row">
         <label for="lobby-name-input">YOUR NAME:</label>
-        <input id="lobby-name-input" type="text" maxlength="14" value="Striker" placeholder="Enter nickname" />
+        <input id="lobby-name-input" type="text" maxlength="16" value="Striker" placeholder="Kullanıcı adı" />
         <button id="btn-lobby-name-save" class="sec-btn" style="padding:6px 12px;font-size:12px;">Update</button>
       </div>
 

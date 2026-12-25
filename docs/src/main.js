@@ -7,6 +7,16 @@ import { InputController } from './input.js';
 import { ArcadeAudio } from './audio.js';
 import { PeerMultiplayer } from './network.js';
 import { buildPlanFromAim } from './math.js';
+import {
+  subscribeAuthState,
+  signInWithGoogle,
+  signInAsGuest,
+  claimUsername,
+  signOutUser,
+  isInAppBrowser,
+  IN_APP_HELPER_MSG,
+} from '../firebase-auth.js';
+import { validateUsername } from '../profanity-filter.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -32,6 +42,14 @@ const state = {
   fpsFrames: 0,
   fpsAccum: 0,
   currentFps: 60,
+  auth: {
+    status: 'loading',
+    user: null,
+    profile: null,
+    isGuest: false,
+    displayName: null,
+  },
+  pendingInviteCode: null,
 };
 
 // Persist Graphics quality preference (High / Low)
@@ -346,6 +364,9 @@ let menuPreviewSim = new MatchSimulation({ teamSize: state.selectedSize, arena: 
 
 function showScreen(name) {
   state.screen = name;
+  $('auth-loading-screen')?.classList.toggle('hidden', name !== 'auth-loading');
+  $('login-screen')?.classList.toggle('hidden', name !== 'login');
+  $('username-screen')?.classList.toggle('hidden', name !== 'username');
   $('menu-screen').classList.toggle('hidden', name !== 'menu');
   $('training-screen').classList.toggle('hidden', name !== 'training');
   $('online-screen').classList.toggle('hidden', name !== 'online');
@@ -621,8 +642,13 @@ function renderLobby() {
 
   const meSlot = lob.slots.find((s) => s.clientId === state.myClientId);
   if (meSlot && document.activeElement !== $('lobby-name-input')) {
-    $('lobby-name-input').value = meSlot.name || $('player-name-input').value.trim() || 'Striker';
+    $('lobby-name-input').value =
+      (!state.auth.isGuest && state.auth.displayName) ||
+      meSlot.name ||
+      $('player-name-input').value.trim() ||
+      'Striker';
   }
+  syncAccountUI();
 
   $('btn-lobby-start').classList.toggle('hidden', !isHost);
   $('lobby-waiting-badge').classList.toggle('hidden', isHost);
@@ -886,8 +912,9 @@ $('btn-copy-invite').addEventListener('click', async () => {
 });
 
 $('btn-lobby-name-save').addEventListener('click', () => {
+  if (!state.auth.isGuest && state.auth.displayName) return;
   audio.playButton();
-  const name = $('lobby-name-input').value.trim() || 'Striker';
+  const name = $('lobby-name-input').value.trim() || state.auth.displayName || 'Striker';
   $('player-name-input').value = name;
   net.setName(name);
 });
@@ -1094,17 +1121,232 @@ function loop(now) {
 
 syncSizePills(3);
 syncArenaPills(DEFAULT_ARENA);
-showScreen('menu');
+showScreen('auth-loading');
 requestAnimationFrame(loop);
 
-// Auto-join friend's room when opened via shareable invite link: ?room=XXXX
-(function checkInviteLink() {
+// ==================== FIREBASE AUTH, USERNAME SETUP & ACCOUNT UI ====================
+function showLoginError(msg) {
+  const el = $('login-error');
+  if (!el) return;
+  if (msg) {
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  } else {
+    el.classList.add('hidden');
+  }
+}
+
+function showUsernameError(msg) {
+  const el = $('username-error');
+  if (!el) return;
+  if (msg) {
+    el.textContent = msg;
+    el.classList.remove('hidden');
+  } else {
+    el.classList.add('hidden');
+  }
+}
+
+function syncAccountUI() {
+  const { status, isGuest, displayName } = state.auth;
+  const labelName = displayName || (isGuest ? 'Misafir' : '—');
+  const badgeText = isGuest ? 'Misafir' : 'Google';
+  const badgeClass = `account-badge ${isGuest ? 'guest' : 'google'}`;
+
+  const mName = $('menu-account-name');
+  const mBadge = $('menu-account-badge');
+  const mUpgrade = $('btn-menu-upgrade-google');
+  if (mName) mName.textContent = labelName;
+  if (mBadge) {
+    mBadge.textContent = badgeText;
+    mBadge.className = badgeClass;
+  }
+  if (mUpgrade) mUpgrade.classList.toggle('hidden', !isGuest);
+
+  const lName = $('lobby-account-name');
+  const lBadge = $('lobby-account-badge');
+  const lUpgrade = $('btn-lobby-upgrade-google');
+  const lGuestNote = $('lobby-guest-note');
+  if (lName) lName.textContent = labelName;
+  if (lBadge) {
+    lBadge.textContent = badgeText;
+    lBadge.className = badgeClass;
+  }
+  if (lUpgrade) lUpgrade.classList.toggle('hidden', !isGuest);
+  if (lGuestNote) lGuestNote.classList.toggle('hidden', !isGuest);
+
+  // Keep verified Google username locked & authoritative in room forms
+  const pInput = $('player-name-input');
+  const lInput = $('lobby-name-input');
+  const lSave = $('btn-lobby-name-save');
+  if (status === 'authenticated' && displayName) {
+    if (pInput) {
+      pInput.value = displayName;
+      pInput.readOnly = true;
+    }
+    if (lInput) {
+      lInput.value = displayName;
+      lInput.readOnly = true;
+    }
+    if (lSave) lSave.classList.add('hidden');
+    if (state.lobby && net.myName !== displayName) {
+      net.setName(displayName);
+    }
+  } else if (status === 'guest' && displayName) {
+    if (pInput) {
+      pInput.readOnly = false;
+      if (!pInput.value || pInput.value === 'Striker') pInput.value = displayName;
+    }
+    if (lInput) lInput.readOnly = false;
+    if (lSave) lSave.classList.remove('hidden');
+  }
+}
+
+async function handleGoogleLoginClick(btnEl) {
+  audio.unlock();
+  audio.playButton();
+  showLoginError('');
+  if (btnEl) btnEl.disabled = true;
+  const res = await signInWithGoogle();
+  if (btnEl) btnEl.disabled = false;
+  if (!res.ok) {
+    if (state.screen !== 'login') showScreen('login');
+    showLoginError(res.error);
+  }
+}
+
+async function handleLogoutClick() {
+  audio.playButton();
+  if (state.lobby || state.mode === 'online') {
+    net.leaveRoom();
+  }
+  state.sim = null;
+  state.lobby = null;
+  state.pingMs = null;
+  input.resetTurn();
+  updateStrikeWidgetUI(0, 0);
+  await signOutUser();
+}
+
+$('btn-google-login')?.addEventListener('click', () => handleGoogleLoginClick($('btn-google-login')));
+$('btn-menu-upgrade-google')?.addEventListener('click', () => handleGoogleLoginClick($('btn-menu-upgrade-google')));
+$('btn-lobby-upgrade-google')?.addEventListener('click', () => handleGoogleLoginClick($('btn-lobby-upgrade-google')));
+
+$('btn-guest-login')?.addEventListener('click', async () => {
+  audio.unlock();
+  audio.playButton();
+  showLoginError('');
+  const btn = $('btn-guest-login');
+  btn.disabled = true;
+  await signInAsGuest();
+  btn.disabled = false;
+});
+
+$('btn-menu-logout')?.addEventListener('click', handleLogoutClick);
+$('btn-lobby-logout')?.addEventListener('click', handleLogoutClick);
+$('btn-username-signout')?.addEventListener('click', handleLogoutClick);
+
+const usernameInput = $('username-setup-input');
+const usernameCounter = $('username-char-count');
+usernameInput?.addEventListener('input', () => {
+  if (usernameCounter) usernameCounter.textContent = `${usernameInput.value.length}/16`;
+  showUsernameError('');
+});
+
+$('username-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  audio.playButton();
+  const raw = usernameInput ? usernameInput.value : '';
+  const localCheck = validateUsername(raw);
+  if (!localCheck.ok) {
+    showUsernameError(localCheck.error);
+    return;
+  }
+  const btn = $('btn-username-submit');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Kontrol ediliyor…';
+  }
+  const res = await claimUsername(raw);
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = 'Kaydet ve Devam Et';
+  }
+  if (!res.ok) {
+    showUsernameError(res.error);
+  } else {
+    showUsernameError('');
+  }
+});
+
+// Capture shareable invite link (?room=XXXX) immediately, and auto-join once auth resolves
+(function captureInviteLink() {
   const params = new URLSearchParams(window.location.search);
   const code = (params.get('room') || '').trim().toUpperCase();
   if (!code) return;
+  state.pendingInviteCode = code;
+  const banner = $('login-invite-banner');
+  if (banner) {
+    banner.textContent = `🔗 "${code}" odasına katılmak için giriş yapın`;
+    banner.classList.remove('hidden');
+  }
+})();
+
+function tryConsumePendingInvite() {
+  if (!state.pendingInviteCode) return false;
+  const code = state.pendingInviteCode;
+  state.pendingInviteCode = null;
+  const joinName = state.auth.displayName || `Misafir_${Math.floor(1000 + Math.random() * 9000)}`;
   showScreen('online');
   $('room-code-input').value = code;
-  const guestName = `Friend-${Math.floor(100 + Math.random() * 899)}`;
-  $('player-name-input').value = guestName;
-  net.joinRoom(code, guestName);
-})();
+  $('player-name-input').value = joinName;
+  net.joinRoom(code, joinName);
+  return true;
+}
+
+if (isInAppBrowser()) {
+  showLoginError(IN_APP_HELPER_MSG);
+}
+
+let authResolved = false;
+const authFailsafe = setTimeout(() => {
+  if (!authResolved) {
+    showScreen('login');
+  }
+}, 6000);
+
+subscribeAuthState((authState) => {
+  state.auth = authState;
+  if (authState.status === 'loading') {
+    showScreen('auth-loading');
+    return;
+  }
+
+  authResolved = true;
+  clearTimeout(authFailsafe);
+  syncAccountUI();
+
+  if (authState.status === 'unauthenticated') {
+    if (isInAppBrowser()) showLoginError(IN_APP_HELPER_MSG);
+    showScreen('login');
+    return;
+  }
+
+  if (authState.status === 'needs_username') {
+    if (authState.error) showUsernameError(authState.error);
+    showScreen('username');
+    setTimeout(() => usernameInput?.focus(), 60);
+    return;
+  }
+
+  // authenticated (Google + profile) OR guest
+  if (tryConsumePendingInvite()) return;
+
+  if (
+    state.screen === 'auth-loading' ||
+    state.screen === 'login' ||
+    state.screen === 'username'
+  ) {
+    showScreen('menu');
+  }
+});
