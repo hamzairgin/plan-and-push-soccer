@@ -24,6 +24,12 @@ import {
   resolveCornerBevel,
   round2,
 } from './math.js';
+import {
+  DEFAULT_TEAM_KITS,
+  generateBotAppearance,
+  sanitizeAppearance,
+  sanitizeKitId,
+} from './kits.js';
 
 function getFormations(teamSize, pitch) {
   const halfL = pitch.halfL;
@@ -58,9 +64,16 @@ export class MatchSimulation {
     this.teamSize = clamp(Math.round(Number(options.teamSize) || 3), RULES.MIN_TEAM_SIZE, RULES.MAX_TEAM_SIZE);
     this.pitch = getPitchConfig(this.teamSize);
     this.arena = sanitizeArenaId(options.arena);
+    this.teamKits = {
+      blue: sanitizeKitId(options.teamKits?.blue, DEFAULT_TEAM_KITS.blue),
+      red: sanitizeKitId(options.teamKits?.red, DEFAULT_TEAM_KITS.red),
+    };
     this.humanTeam = options.humanTeam || 'blue';
     this.humanRole = options.humanRole || 'outfield';
-    this.slotAssignments = options.slotAssignments || null; // optional { [slotId]: { clientId, name } }
+    this.humanName = options.humanName || 'YOU';
+    this.humanUid = options.humanUid || null;
+    this.humanAppearance = options.humanAppearance ? sanitizeAppearance(options.humanAppearance) : null;
+    this.slotAssignments = options.slotAssignments || null; // optional { [slotId]: { clientId, name, uid, appearance } }
     this.isClientReplica = Boolean(options.isClientReplica);
     this.humanId = null;
 
@@ -96,6 +109,8 @@ export class MatchSimulation {
       radius: PHYSICS.BALL_RADIUS,
       ownerId: null,
       lastTouchTeam: null,
+      lastTouch: null,
+      prevTouch: null,
       kickImmunityId: null,
       kickImmunityTimer: 0,
       curveActive: false,
@@ -129,7 +144,11 @@ export class MatchSimulation {
         role: 'gk',
         slotIndex: 0,
         clientId: isHumanGk ? (gkAssign ? gkAssign.clientId : 'local') : null,
-        name: isHumanGk ? (gkAssign ? gkAssign.name : 'YOU') : `${team === 'blue' ? 'B' : 'R'}-GK`,
+        uid: isHumanGk ? (gkAssign ? gkAssign.uid || null : this.humanUid) : null,
+        name: isHumanGk ? (gkAssign ? gkAssign.name : this.humanName) : `${team === 'blue' ? 'B' : 'R'}-GK`,
+        appearance: isHumanGk
+          ? sanitizeAppearance(gkAssign ? gkAssign.appearance : this.humanAppearance)
+          : generateBotAppearance(team, 0),
         isBot: !isHumanGk,
         x: sign * (this.pitch.halfL - this.pitch.gkInset),
         z: 0,
@@ -173,7 +192,11 @@ export class MatchSimulation {
           role: 'outfield',
           slotIndex: slotIdx,
           clientId: isHumanOut ? (outAssign ? outAssign.clientId : 'local') : null,
-          name: isHumanOut ? (outAssign ? outAssign.name : 'YOU') : botNameList[i % botNameList.length],
+          uid: isHumanOut ? (outAssign ? outAssign.uid || null : this.humanUid) : null,
+          name: isHumanOut ? (outAssign ? outAssign.name : this.humanName) : botNameList[i % botNameList.length],
+          appearance: isHumanOut
+            ? sanitizeAppearance(outAssign ? outAssign.appearance : this.humanAppearance)
+            : generateBotAppearance(team, slotIdx),
           isBot: !isHumanOut,
           x: 0,
           z: 0,
@@ -262,7 +285,9 @@ export class MatchSimulation {
       striker.z = 0;
       striker.facing = kickoffTeam === 'blue' ? 0 : Math.PI;
       this.ball.ownerId = striker.id;
-      this.ball.lastTouchTeam = striker.team;
+      this.ball.lastTouch = null;
+      this.ball.prevTouch = null;
+      this._recordBallTouch(striker);
       this._snapBallToOwner(striker);
     }
 
@@ -344,6 +369,8 @@ export class MatchSimulation {
         role: p.role,
         slotIndex: p.slotIndex,
         name: p.name,
+        uid: p.uid || null,
+        appearance: p.appearance || null,
         isBot: p.isBot,
         x: Math.round(p.x * 1000) / 1000,
         z: Math.round(p.z * 1000) / 1000,
@@ -366,6 +393,7 @@ export class MatchSimulation {
     return {
       teamSize: this.teamSize,
       arena: this.arena,
+      teamKits: this.teamKits,
       pitch: this.pitch,
       phase: this.phase,
       phaseTimer: Math.max(0, Math.round(this.phaseTimer * 100) / 100),
@@ -667,6 +695,24 @@ export class MatchSimulation {
     this._emit('phase_push', { turn: this.turnNumber });
   }
 
+  _recordBallTouch(player) {
+    if (!player) return;
+    const prev = this.ball.lastTouch;
+    if (prev && prev.team !== player.team) {
+      // Opponent intercepted, tackled, saved, or struck the ball: clear previous assist chain!
+      this.ball.prevTouch = null;
+    } else if (prev && prev.team === player.team && prev.playerId !== player.id) {
+      this.ball.prevTouch = prev;
+    }
+    this.ball.lastTouch = {
+      playerId: player.id,
+      team: player.team,
+      uid: player.uid || null,
+      name: player.name || (player.team === 'blue' ? 'Mavi' : 'Kırmızı'),
+    };
+    this.ball.lastTouchTeam = player.team;
+  }
+
   _launchBallCurve(player, plan, eventType = null) {
     const table = buildArcLengthTable(plan.p0, plan.p1, plan.p2, 36);
     const isShoot = plan.action === 'shoot' || plan.action === 'first_time_shot';
@@ -674,7 +720,7 @@ export class MatchSimulation {
 
     const startSample = table.sampleAtDistance(0.1);
     this.ball.ownerId = null;
-    this.ball.lastTouchTeam = player.team;
+    this._recordBallTouch(player);
     this.ball.kickImmunityId = player.id;
     this.ball.kickImmunityTimer = PHYSICS.KICK_IMMUNITY_TIME;
     this.ball.curveActive = true;
@@ -961,13 +1007,13 @@ export class MatchSimulation {
               if (this.ball.ownerId === a.id) {
                 a.pickupCooldown = 0.45;
                 this.ball.ownerId = b.id;
-                this.ball.lastTouchTeam = b.team;
+                this._recordBallTouch(b);
                 this._snapBallToOwner(b);
                 this._emit('tackle', { team: b.team, x: b.x, z: b.z });
               } else if (this.ball.ownerId === b.id) {
                 b.pickupCooldown = 0.45;
                 this.ball.ownerId = a.id;
-                this.ball.lastTouchTeam = a.team;
+                this._recordBallTouch(a);
                 this._snapBallToOwner(a);
                 this._emit('tackle', { team: a.team, x: a.x, z: a.z });
               }
@@ -1158,7 +1204,7 @@ export class MatchSimulation {
         this.ball.vz = nz * outSpd + gk.vz * 0.42;
         this.ball.vy = Math.max(this.ball.vy, 2.2);
         this.ball.curveActive = false;
-        this.ball.lastTouchTeam = gk.team;
+        this._recordBallTouch(gk);
         this.ball.kickImmunityId = null;
         gk.kickAnim = 1.0;
         this._emit('save', { team: gk.team, x: this.ball.x, z: this.ball.z, diving: gk.gkDiveTimer > 0 });
@@ -1224,12 +1270,12 @@ export class MatchSimulation {
           this.ball.vx *= 0.72;
           this.ball.vz *= 0.72;
           this.ball.curveActive = false;
-          this.ball.lastTouchTeam = p.team;
+          this._recordBallTouch(p);
           p.bumpAnim = 1.0;
           this._emit('bump', { x: this.ball.x, z: this.ball.z, intensity: 0.7 });
         } else {
           this.ball.ownerId = p.id;
-          this.ball.lastTouchTeam = p.team;
+          this._recordBallTouch(p);
           this.ball.curveActive = false;
           this.ball.trail = [];
           this._snapBallToOwner(p);
@@ -1397,7 +1443,26 @@ export class MatchSimulation {
       this.ball.vy = 2.8;
     }
 
-    this._emit('goal', { team: scoringTeam, score: { ...this.score } });
+    const lt = this.ball.lastTouch;
+    const pt = this.ball.prevTouch;
+    const isOwnGoal = Boolean(lt && lt.team !== scoringTeam);
+    const scorer = !isOwnGoal && lt && lt.team === scoringTeam ? lt : null;
+    const assister =
+      !isOwnGoal && scorer && pt && pt.team === scoringTeam && pt.playerId !== scorer.playerId
+        ? pt
+        : null;
+
+    this._emit('goal', {
+      team: scoringTeam,
+      score: { ...this.score },
+      isOwnGoal,
+      scorerId: scorer ? scorer.playerId : null,
+      scorerName: scorer ? scorer.name : null,
+      scorerUid: scorer ? scorer.uid : null,
+      assisterId: assister ? assister.playerId : null,
+      assisterName: assister ? assister.name : null,
+      assisterUid: assister ? assister.uid : null,
+    });
 
     if (this.score[scoringTeam] >= RULES.WIN_SCORE) {
       this.phase = 'match_end';

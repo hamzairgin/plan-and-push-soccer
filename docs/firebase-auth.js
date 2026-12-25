@@ -18,8 +18,10 @@ import {
   updateDoc,
   runTransaction,
   serverTimestamp,
+  increment,
 } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
 import { validateUsername } from './profanity-filter.js';
+import { DEFAULT_APPEARANCE, sanitizeAppearance } from './src/kits.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyCqb0qtyTY8EctREa4BSlB21nIYhT7fblE",
@@ -36,6 +38,21 @@ export const IN_APP_HELPER_MSG =
 
 const GUEST_NAME_KEY = 'ppsoccer_guest_name';
 const LOCAL_GUEST_KEY = 'ppsoccer_local_guest';
+const GUEST_APPEARANCE_KEY = 'ppsoccer_guest_appearance';
+
+export function getStoredGuestAppearance() {
+  try {
+    const raw = localStorage.getItem(GUEST_APPEARANCE_KEY);
+    if (raw) return sanitizeAppearance(JSON.parse(raw));
+  } catch {}
+  return { ...DEFAULT_APPEARANCE };
+}
+
+function setStoredGuestAppearance(app) {
+  try {
+    localStorage.setItem(GUEST_APPEARANCE_KEY, JSON.stringify(sanitizeAppearance(app)));
+  } catch {}
+}
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
@@ -119,6 +136,7 @@ function buildDefaultProfile(uid, username, usernameLower, photoURL = null) {
     updatedAt: serverTimestamp(),
     lastLoginAt: serverTimestamp(),
     stats: {
+      matches: 0,
       matchesPlayed: 0,
       wins: 0,
       losses: 0,
@@ -126,6 +144,7 @@ function buildDefaultProfile(uid, username, usernameLower, photoURL = null) {
       assists: 0,
       saves: 0,
     },
+    appearance: { ...DEFAULT_APPEARANCE },
     customization: {
       characterId: 'default_toy',
       bodyColor: null,
@@ -343,6 +362,118 @@ export async function claimUsername(rawUsername) {
     console.error('[Auth] claimUsername error:', err);
     return { ok: false, error: 'Kullanıcı adı kaydedilemedi. Lütfen tekrar deneyin.' };
   }
+}
+
+export async function saveUserAppearance(rawAppearance) {
+  const appearance = sanitizeAppearance(rawAppearance);
+  const user = auth.currentUser;
+  if (!user || user.isAnonymous) {
+    setStoredGuestAppearance(appearance);
+    emitState({
+      ...lastState,
+      appearance,
+    });
+    return { ok: true, appearance, guestOnly: true };
+  }
+
+  try {
+    const userRef = doc(db, 'users', user.uid);
+    await updateDoc(userRef, {
+      appearance,
+      updatedAt: serverTimestamp(),
+    });
+    const nextProfile = {
+      ...(lastState.profile || {}),
+      appearance,
+    };
+    emitState({
+      ...lastState,
+      profile: nextProfile,
+    });
+    return { ok: true, appearance, profile: nextProfile };
+  } catch (err) {
+    console.error('[Auth] saveUserAppearance error:', err);
+    return { ok: false, error: 'Görünüm kaydedilemedi. Lütfen tekrar deneyin.' };
+  }
+}
+
+export async function recordGoalStat(uid) {
+  const user = auth.currentUser;
+  if (!user || user.isAnonymous || (uid && uid !== user.uid)) return;
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      'stats.goals': increment(1),
+      updatedAt: serverTimestamp(),
+    });
+    if (lastState.profile) {
+      const s = { ...(lastState.profile.stats || {}) };
+      s.goals = (Number(s.goals) || 0) + 1;
+      emitState({ ...lastState, profile: { ...lastState.profile, stats: s } });
+    }
+  } catch (err) {
+    console.warn('[Stats] goal increment skipped:', err?.code || err?.message);
+  }
+}
+
+export async function recordAssistStat(uid) {
+  const user = auth.currentUser;
+  if (!user || user.isAnonymous || (uid && uid !== user.uid)) return;
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      'stats.assists': increment(1),
+      updatedAt: serverTimestamp(),
+    });
+    if (lastState.profile) {
+      const s = { ...(lastState.profile.stats || {}) };
+      s.assists = (Number(s.assists) || 0) + 1;
+      emitState({ ...lastState, profile: { ...lastState.profile, stats: s } });
+    }
+  } catch (err) {
+    console.warn('[Stats] assist increment skipped:', err?.code || err?.message);
+  }
+}
+
+export async function recordMatchStat(uid, won) {
+  const user = auth.currentUser;
+  if (!user || user.isAnonymous || (uid && uid !== user.uid)) return;
+  try {
+    const patch = {
+      'stats.matches': increment(1),
+      'stats.matchesPlayed': increment(1),
+      updatedAt: serverTimestamp(),
+    };
+    if (won) patch['stats.wins'] = increment(1);
+    else patch['stats.losses'] = increment(1);
+    await updateDoc(doc(db, 'users', user.uid), patch);
+    if (lastState.profile) {
+      const s = { ...(lastState.profile.stats || {}) };
+      s.matches = (Number(s.matches) || 0) + 1;
+      s.matchesPlayed = (Number(s.matchesPlayed) || 0) + 1;
+      if (won) s.wins = (Number(s.wins) || 0) + 1;
+      else s.losses = (Number(s.losses) || 0) + 1;
+      emitState({ ...lastState, profile: { ...lastState.profile, stats: s } });
+    }
+  } catch (err) {
+    console.warn('[Stats] match increment skipped:', err?.code || err?.message);
+  }
+}
+
+export async function refreshUserProfile() {
+  const user = auth.currentUser;
+  if (!user || user.isAnonymous) return null;
+  try {
+    const snap = await getDoc(doc(db, 'users', user.uid));
+    if (snap.exists()) {
+      const profile = snap.data();
+      emitState({
+        ...lastState,
+        profile,
+        displayName: profile.username || lastState.displayName,
+      });
+      return profile;
+    }
+  } catch {}
+  return lastState.profile;
 }
 
 export async function signOutUser() {

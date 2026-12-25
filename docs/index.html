@@ -93,8 +93,10 @@
         <div class="account-info">
           <span id="menu-account-name" class="account-name">—</span>
           <span id="menu-account-badge" class="account-badge guest">Misafir</span>
+          <span id="menu-stats-pill" class="stats-pill">⚽ G: 0 • 🎯 A: 0</span>
         </div>
         <div class="account-actions">
+          <button id="btn-menu-character" class="char-btn" type="button">👕 Karakterim</button>
           <button id="btn-menu-upgrade-google" class="upgrade-google-btn hidden" type="button">Google ile Giriş Yap</button>
           <button id="btn-menu-logout" class="logout-btn" type="button">Çıkış Yap</button>
         </div>
@@ -273,8 +275,10 @@
         <div class="account-info">
           <span id="lobby-account-name" class="account-name">—</span>
           <span id="lobby-account-badge" class="account-badge guest">Misafir</span>
+          <span id="lobby-stats-pill" class="stats-pill">⚽ G: 0 • 🎯 A: 0</span>
         </div>
         <div class="account-actions">
+          <button id="btn-lobby-character" class="char-btn" type="button">👕 Karakterim</button>
           <button id="btn-lobby-upgrade-google" class="upgrade-google-btn hidden" type="button">Google ile Giriş Yap</button>
           <button id="btn-lobby-logout" class="logout-btn" type="button">Çıkış Yap</button>
         </div>
@@ -368,10 +372,11 @@
       <button id="btn-settings-toggle" class="icon-btn settings-gear" aria-expanded="false" aria-label="Ayarlar" title="Ayarlar">⚙️</button>
     </div>
 
-    <!-- Goal Splash Banner (centered in pitch area) -->
+    <!-- Goal & Assist Splash Banner (centered in pitch area) -->
     <div id="goal-splash" class="goal-splash hidden">
       <div id="goal-splash-text" class="goal-splash-text">GOAL!</div>
       <div id="goal-splash-sub" class="goal-splash-sub">MAVİ GOL ATTI!</div>
+      <div id="goal-splash-assist" class="goal-splash-assist hidden">🎯 Asist: —</div>
     </div>
 
     <!-- Right Dock: Ball Strike Point directly above Action Buttons -->
@@ -460,6 +465,95 @@
       </div>
       <div class="rotate-title">Daha iyi oyun deneyimi için telefonunuzu yan çevirin</div>
       <div class="rotate-sub">Yatay moda geçince oyun otomatik devam eder</div>
+    </div>
+  </div>
+
+  <!-- ========== CHARACTER CUSTOMIZATION MODAL ("Karakterim") ========== -->
+  <div id="character-modal" class="overlay hidden">
+    <div class="modal-card glass-panel char-modal-card">
+      <div class="char-modal-header">
+        <h2 class="modal-title" style="margin:0;">👕 Karakterim</h2>
+        <button id="btn-char-close" class="icon-btn small-close" type="button" aria-label="Kapat">✕</button>
+      </div>
+
+      <div class="char-layout">
+        <div class="char-preview-col">
+          <div class="char-preview-box">
+            <canvas id="char-preview-canvas" width="280" height="300"></canvas>
+            <div class="char-preview-hint">Döndürmek için sürükle</div>
+          </div>
+          <div id="char-guest-note" class="char-guest-note hidden">
+            Kalıcı kaydetme için Google ile giriş yapın (önizleme yerel olarak saklanır).
+          </div>
+        </div>
+
+        <div class="char-controls-col">
+          <div class="char-group">
+            <div class="section-label">SAÇ MODELİ</div>
+            <div id="char-hair-styles" class="char-pill-grid"></div>
+          </div>
+
+          <div class="char-group">
+            <div class="section-label">SAÇ RENGİ</div>
+            <div id="char-hair-colors" class="swatch-row"></div>
+          </div>
+
+          <div class="char-group">
+            <div class="section-label">TEN RENGİ</div>
+            <div id="char-skin-colors" class="swatch-row"></div>
+          </div>
+
+          <div class="char-group">
+            <div class="section-label">KRAMPON RENGİ</div>
+            <div id="char-boot-colors" class="swatch-row"></div>
+          </div>
+
+          <div class="char-group">
+            <div class="section-label">FORMA NUMARASI (1–99)</div>
+            <div class="number-stepper">
+              <button id="btn-num-minus" class="step-btn" type="button">−</button>
+              <input id="char-number-input" type="number" min="1" max="99" value="10" />
+              <button id="btn-num-plus" class="step-btn" type="button">+</button>
+            </div>
+          </div>
+
+          <div id="char-save-msg" class="error-toast hidden"></div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-char-cancel" class="sec-btn" type="button">İptal</button>
+        <button id="btn-char-save" class="cta-btn btn-emerald small-cta" type="button">Kaydet</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== PRE-MATCH 6-KIT VOTING OVERLAY ("Soyunma Odası") ========== -->
+  <div id="kit-vote-screen" class="overlay hidden">
+    <div class="modal-card glass-panel kit-modal-card">
+      <div class="kit-header">
+        <div>
+          <h2 class="modal-title" style="margin:0;">👕 Soyunma Odası — Forma Oylaması</h2>
+          <div id="kit-vote-sub" class="lobby-sub">Takımının formasını seç</div>
+        </div>
+        <div class="kit-header-right">
+          <span id="kit-team-badge" class="status-team-badge blue">MAVİ</span>
+          <span id="kit-vote-timer" class="kit-timer-pill hidden">8s</span>
+        </div>
+      </div>
+
+      <div id="kit-vote-grid" class="kit-grid"></div>
+
+      <div class="kit-footer">
+        <div id="kit-bot-preview" class="kit-bot-preview hidden">
+          Rakip Forması: <b id="kit-bot-name">—</b>
+        </div>
+        <div class="modal-actions kit-actions">
+          <button id="btn-kit-back" class="sec-btn" type="button">Geri</button>
+          <button id="btn-kit-start" class="cta-btn btn-orange small-cta" type="button">Maça Başla</button>
+          <div id="kit-online-wait" class="waiting-badge hidden">Oylama bitince maç başlıyor…</div>
+        </div>
+      </div>
     </div>
   </div>
 

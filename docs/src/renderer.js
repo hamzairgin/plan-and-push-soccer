@@ -9,6 +9,14 @@ import {
   sanitizeArenaId,
 } from './constants.js';
 import { buildArcLengthTable, clamp, evalGkArc, sample3DTrajectory } from './math.js';
+import {
+  DEFAULT_TEAM_KITS,
+  TEAM_KITS,
+  appearanceKey,
+  buildToyCharacterMesh,
+  pickGkKit,
+  sanitizeKitId,
+} from './kits.js';
 
 function createSeededRng(seed) {
   let s = seed % 2147483647;
@@ -1723,110 +1731,19 @@ export class GameRenderer {
     return this.setGraphicsMode(this.graphicsMode === 'high' ? 'low' : 'high');
   }
 
-  _createToyPlayerMesh(player) {
-    const group = new THREE.Group();
-    const palette = TEAM_COLORS[player.team] || TEAM_COLORS.blue;
-    const isGk = player.role === 'gk';
-    const bodyColor = isGk ? palette.gk : palette.primary;
-    const accentColor = isGk ? palette.gkAccent : palette.secondary;
-
-    const bodyMat = new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.28, metalness: 0.06 });
-    const accentMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.32 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xffe0c4, roughness: 0.45 });
-    const eyeMat = new THREE.MeshStandardMaterial({ color: 0x161c28, roughness: 0.1 });
-    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 });
-
-    // Ground soft shadow disc
-    const sh = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.75, 1.75),
-      new THREE.MeshBasicMaterial({ map: this.shadowTex, transparent: true, depthWrite: false })
-    );
-    sh.rotation.x = -Math.PI / 2;
-    sh.position.y = 0.02;
-    group.add(sh);
-
-    const rig = new THREE.Group();
-    group.add(rig);
-
-    // Chunky glossy toy capsule body (Knockout Penguin silhouette!)
-    const bodyScale = isGk ? 1.12 : 1.0;
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.48 * bodyScale, 0.48 * bodyScale, 8, 16), bodyMat);
-    torso.position.y = 0.72 * bodyScale;
-    torso.castShadow = true;
-    rig.add(torso);
-
-    // Belly/jersey stripe band
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.505 * bodyScale, 0.48 * bodyScale, 0.24, 16), accentMat);
-    band.position.y = 0.68 * bodyScale;
-    rig.add(band);
-
-    // Cute rounded head
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.4 * bodyScale, 16, 14), skinMat);
-    head.position.y = 1.46 * bodyScale;
-    head.castShadow = true;
-    rig.add(head);
-
-    // Glossy eyes facing +X (local forward)
-    for (const sz of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), eyeMat);
-      eye.position.set(0.32 * bodyScale, 1.49 * bodyScale, sz * 0.15 * bodyScale);
-      rig.add(eye);
-      const glint = new THREE.Mesh(new THREE.SphereGeometry(0.03, 6, 6), whiteMat);
-      glint.position.set(0.39 * bodyScale, 1.52 * bodyScale, sz * 0.13 * bodyScale);
-      rig.add(glint);
-    }
-
-    if (isGk) {
-      // Keeper cap + visor + oversized bouncy goalie gloves!
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.43 * bodyScale, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), bodyMat);
-      cap.position.y = 1.51 * bodyScale;
-      rig.add(cap);
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.08, 0.52), accentMat);
-      visor.position.set(0.28, 1.66 * bodyScale, 0);
-      rig.add(visor);
-
-      for (const sz of [-1, 1]) {
-        const glove = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), whiteMat);
-        glove.position.set(0.34, 0.92, sz * 0.66);
-        glove.castShadow = true;
-        rig.add(glove);
-      }
-
-      // Sliding chrome carriage collar under GK
-      const collar = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.24, 0.24, 0.26, 12),
-        new THREE.MeshStandardMaterial({ color: 0xffd43b, roughness: 0.25, metalness: 0.45 })
-      );
-      collar.position.y = 0.2;
-      group.add(collar);
-    } else {
-      // Cute hair tuft / team crest beanie
-      const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.36, 8), bodyMat);
-      tuft.position.set(-0.04, 1.9, 0);
-      tuft.rotation.z = 0.25;
-      rig.add(tuft);
-
-      // Stubby little flippers/arms
-      for (const sz of [-1, 1]) {
-        const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.28, 6, 8), bodyMat);
-        arm.position.set(0.06, 0.85, sz * 0.52);
-        arm.rotation.x = sz * 0.45;
-        arm.castShadow = true;
-        rig.add(arm);
-      }
-    }
-
-    // Stubby waddling feet
-    const footMat = new THREE.MeshStandardMaterial({ color: 0x222938, roughness: 0.4 });
-    const leftFoot = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.16, 0.24), footMat);
-    leftFoot.position.set(0.12, 0.09, -0.21);
-    leftFoot.castShadow = true;
-    const rightFoot = leftFoot.clone();
-    rightFoot.position.z = 0.21;
-    rig.add(leftFoot, rightFoot);
-
-    group.userData = { rig, leftFoot, rightFoot, isGk, team: player.team };
-    return group;
+  _createToyPlayerMesh(player, teamKits = DEFAULT_TEAM_KITS) {
+    const blueKit = sanitizeKitId(teamKits?.blue, DEFAULT_TEAM_KITS.blue);
+    const redKit = sanitizeKitId(teamKits?.red, DEFAULT_TEAM_KITS.red);
+    const kitId = player.team === 'red' ? redKit : blueKit;
+    const gkPalette = player.role === 'gk' ? pickGkKit(blueKit, redKit, player.team) : null;
+    return buildToyCharacterMesh(THREE, {
+      team: player.team,
+      role: player.role,
+      kitId,
+      gkPalette,
+      appearance: player.appearance,
+      shadowTex: this.shadowTex,
+    }).group;
   }
 
   // Zero-GC pooled 3D trajectory arrow rigs (supports horizontal curl + true 3D vertical chip/loft height!)
@@ -2070,14 +1987,20 @@ export class GameRenderer {
       if (cloud.position.x > 55) cloud.position.x = -55;
     }
 
-    // Sync players
+    // Sync players with full customized hair/skin/boots/number + winning 6-kit textures
     const activeIds = new Set();
+    const teamKits = snapshot.teamKits || DEFAULT_TEAM_KITS;
+    const blueKit = sanitizeKitId(teamKits.blue, DEFAULT_TEAM_KITS.blue);
+    const redKit = sanitizeKitId(teamKits.red, DEFAULT_TEAM_KITS.red);
     for (const p of snapshot.players) {
       activeIds.add(p.id);
+      const isGk = p.role === 'gk';
+      const kitId = isGk ? pickGkKit(blueKit, redKit, p.team).id : (p.team === 'red' ? redKit : blueKit);
+      const desiredKey = appearanceKey(p.appearance, kitId, p.role, p.team);
       let mesh = this.playerMeshes.get(p.id);
-      if (!mesh || mesh.userData.isGk !== (p.role === 'gk') || mesh.userData.team !== p.team) {
+      if (!mesh || mesh.userData.meshKey !== desiredKey) {
         if (mesh) this.playersGroup.remove(mesh);
-        mesh = this._createToyPlayerMesh(p);
+        mesh = this._createToyPlayerMesh(p, teamKits);
         this.playersGroup.add(mesh);
         this.playerMeshes.set(p.id, mesh);
       }
@@ -2187,7 +2110,11 @@ export class GameRenderer {
       this.humanHalo.position.set(localPlayer.x, 0.04, localPlayer.z);
       const pulse = 1 + Math.sin(this.time * 5.2) * 0.07;
       this.humanHalo.scale.setScalar(pulse);
-      this.humanHalo.material.color.setHex(localPlayer.role === 'gk' ? 0xffeb66 : 0x00f0ff);
+      const ringHex =
+        localPlayer.role === 'gk'
+          ? 0xffeb66
+          : TEAM_KITS[localPlayer.team === 'red' ? redKit : blueKit]?.ringHex || 0x00f0ff;
+      this.humanHalo.material.color.setHex(ringHex);
 
       const isCarrier = b.ownerId === localPlayer.id;
       if (snapshot.phase === 'plan' && localPlayer.role === 'outfield') {
