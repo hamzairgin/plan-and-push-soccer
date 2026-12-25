@@ -82,7 +82,7 @@ export const PHYSICS = {
   GK_RADIUS: 0.68,
   BALL_RADIUS: 0.38,
   POST_RADIUS: 0.22,
-  CORNER_BEVEL: 1.85,
+  CORNER_BEVEL: 2.15,
 
   MAX_MOVE_DIST: 7.5,
   MAX_DRIBBLE_DIST: 6.2,
@@ -99,11 +99,13 @@ export const PHYSICS = {
   SHOT_MIN_SPEED: 16.5,
   SHOT_MAX_SPEED: 30.0,
 
-  // Goalkeeper foosball rail physics (balanced ~41% slower with smooth inertia)
+  // Goalkeeper curved arc rail physics (balanced ~41% slower slide with smooth inertia & full-body dive)
   GK_SPEED: 8.6,
-  GK_DIVE_SPEED: 13.5,
-  GK_DIVE_DURATION: 0.2,
-  GK_DIVE_COOLDOWN: 1.4,
+  GK_DIVE_SPEED: 16.5,
+  GK_DIVE_DURATION: 0.34,
+  GK_RECOVER_DURATION: 0.26,
+  GK_DIVE_COOLDOWN: 1.35,
+  GK_ARC_BULGE_RATIO: 0.42,
   GK_ACCEL: 32.0,
   GK_DECEL: 26.0,
   GK_AI_REACTION_DELAY: 0.2,

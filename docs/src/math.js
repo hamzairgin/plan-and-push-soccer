@@ -355,3 +355,60 @@ export function resolveCornerBevel(x, z, pitch, radius) {
   }
   return { hit: false, x, z, nx: 0, nz: 0 };
 }
+
+/**
+ * Evaluates a goalkeeper's smooth outward-bowing curved arc track in front of the goal mouth.
+ * Connects near the left post, curves slightly forward into the 6-yard area at center, and returns near the right post.
+ * Returns position (x, z), outward normal (nx, nz), facing angle, unit tangent (tx, tz) along +Z, and maxZ.
+ */
+export function evalGkArc(pitch, team, zInput = 0) {
+  const sign = team === 'blue' ? -1 : 1;
+  const maxZ = Math.max(0.8, pitch.goalHalfW - PHYSICS.GK_RADIUS * 0.65);
+  const z = clamp(Number(zInput) || 0, -maxZ, maxZ);
+  const u = z / maxZ; // [-1, 1]
+  const edgeInset = Math.max(0.55, pitch.gkInset * 0.55);
+  const arcBulge = Math.min(2.15, pitch.penaltyL * (PHYSICS.GK_ARC_BULGE_RATIO || 0.42));
+  const x = sign * (pitch.halfL - edgeInset - arcBulge * (1 - u * u));
+
+  // Derivative dx/dz along increasing z
+  const dxdz = sign * ((2 * arcBulge * u) / maxZ);
+  const tLen = Math.hypot(dxdz, 1) || 1;
+  const tx = dxdz / tLen;
+  const tz = 1 / tLen;
+
+  // Outward normal pointing into the pitch (toward midfield)
+  const outSign = team === 'blue' ? 1 : -1;
+  let nx = outSign * tz;
+  let nz = -outSign * tx;
+  const nLen = Math.hypot(nx, nz) || 1;
+  nx /= nLen;
+  nz /= nLen;
+
+  return {
+    x,
+    z,
+    nx,
+    nz,
+    tx,
+    tz,
+    facing: Math.atan2(nz, nx),
+    maxZ,
+    edgeInset,
+    arcBulge,
+  };
+}
+
+/**
+ * Computes the visible open shooting angle (in degrees) between the two goalposts from (x, z).
+ */
+export function computeGoalAngleDeg(x, z, goalX, goalHalfW) {
+  const ax = goalX - x;
+  const az = -goalHalfW - z;
+  const bx = goalX - x;
+  const bz = goalHalfW - z;
+  const la = Math.hypot(ax, az);
+  const lb = Math.hypot(bx, bz);
+  if (la < 1e-4 || lb < 1e-4) return 0;
+  const dot = clamp((ax * bx + az * bz) / (la * lb), -1, 1);
+  return (Math.acos(dot) * 180) / Math.PI;
+}

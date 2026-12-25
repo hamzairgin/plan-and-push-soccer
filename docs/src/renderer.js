@@ -8,7 +8,7 @@ import {
   getMaxRangeForAction,
   sanitizeArenaId,
 } from './constants.js';
-import { buildArcLengthTable, clamp, sample3DTrajectory } from './math.js';
+import { buildArcLengthTable, clamp, evalGkArc, sample3DTrajectory } from './math.js';
 
 function createSeededRng(seed) {
   let s = seed % 2147483647;
@@ -719,45 +719,142 @@ export class GameRenderer {
     this._updateCameraFraming(pitch);
   }
 
-  // ==================== SHARED FOOSBALL GK RAIL ====================
+  // ==================== SHARED CURVED ARC GK RAIL ====================
   _buildGkRail(pitch, signX, style = 'chrome') {
+    const team = signX < 0 ? 'blue' : 'red';
     const teamColor = signX < 0 ? TEAM_COLORS.blue.primary : TEAM_COLORS.red.primary;
-    const gHalfW = pitch.goalHalfW;
-    const railX = signX * (pitch.halfL - pitch.gkInset);
-    const railLen = gHalfW * 2 + 1.3;
+    const centerArc = evalGkArc(pitch, team, 0);
+    const maxZ = centerArc.maxZ;
+    const segs = 24;
+
+    const arcPts = [];
+    for (let i = 0; i <= segs; i++) {
+      const z = -maxZ + (i / segs) * maxZ * 2;
+      const a = evalGkArc(pitch, team, z);
+      arcPts.push(new THREE.Vector3(a.x, 0.19, a.z));
+    }
+    const curve = new THREE.CatmullRomCurve3(arcPts);
 
     const rodColor = style === 'rustic' ? 0xcfd6dc : 0xe6edf5;
     const rodMat = new THREE.MeshStandardMaterial({ color: rodColor, roughness: 0.2, metalness: 0.8 });
     const teamMat = new THREE.MeshStandardMaterial({ color: teamColor, roughness: 0.35, metalness: 0.1 });
     const capMat = new THREE.MeshStandardMaterial({ color: style === 'rustic' ? 0x6b4423 : 0xffffff, roughness: 0.38 });
 
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, railLen, 12), rodMat);
-    rod.rotation.x = Math.PI / 2;
-    rod.position.set(railX, 0.2, 0);
+    // Smooth curved 3D arc bar in front of the goal mouth
+    const rod = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, 0.085, 8, false), rodMat);
     rod.receiveShadow = true;
     this.pitchGroup.add(rod);
 
+    // Subtle recessed flat turf ribbon directly underneath the curved arc track
+    const trackSegs = segs;
+    const positions = new Float32Array((trackSegs + 1) * 2 * 3);
+    const indices = [];
+    const halfW = 0.22;
+    for (let i = 0; i <= trackSegs; i++) {
+      const z = -maxZ + (i / trackSegs) * maxZ * 2;
+      const a = evalGkArc(pitch, team, z);
+      const idx = i * 6;
+      positions[idx] = a.x + a.nx * halfW;
+      positions[idx + 1] = 0.018;
+      positions[idx + 2] = a.z + a.nz * halfW;
+      positions[idx + 3] = a.x - a.nx * halfW;
+      positions[idx + 4] = 0.018;
+      positions[idx + 5] = a.z - a.nz * halfW;
+      if (i < trackSegs) {
+        const v0 = i * 2;
+        indices.push(v0, v0 + 1, v0 + 2, v0 + 1, v0 + 3, v0 + 2);
+      }
+    }
+    const trackGeo = new THREE.BufferGeometry();
+    trackGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    trackGeo.setIndex(indices);
     const track = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.42, gHalfW * 2),
+      trackGeo,
       new THREE.MeshBasicMaterial({
         color: style === 'chrome' ? 0xffffff : teamColor,
         transparent: true,
-        opacity: style === 'chrome' ? 0.3 : 0.18,
+        opacity: style === 'chrome' ? 0.3 : 0.2,
+        side: THREE.DoubleSide,
+        depthWrite: false,
       })
     );
-    track.rotation.x = -Math.PI / 2;
-    track.position.set(railX, 0.015, 0);
     this.pitchGroup.add(track);
 
+    // End anchor mounts & knobs sitting near each goalpost
     for (const sz of [-1, 1]) {
+      const endA = evalGkArc(pitch, team, sz * maxZ);
       const mount = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.36, 10), teamMat);
-      mount.rotation.x = Math.PI / 2;
-      mount.position.set(railX, 0.22, sz * (gHalfW + 0.5));
+      mount.position.set(endA.x, 0.19, endA.z);
       this.pitchGroup.add(mount);
 
-      const handle = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), capMat);
-      handle.position.set(railX, 0.22, sz * (gHalfW + 0.72));
+      const handle = new THREE.Mesh(new THREE.SphereGeometry(0.21, 10, 8), capMat);
+      handle.position.set(endA.x, 0.38, endA.z);
       this.pitchGroup.add(handle);
+    }
+  }
+
+  // ==================== ARENA-STYLED ANTI-STUCK CORNER BUMPERS ====================
+  _buildArenaCornerBumpers(pitch, arenaId) {
+    const bevel = PHYSICS.CORNER_BEVEL;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const cx = sx * (pitch.halfL - bevel * 0.45);
+        const cz = sz * (pitch.halfW - bevel * 0.45);
+        const yaw = sx * sz * (Math.PI / 4);
+
+        if (arenaId === 'sokak') {
+          // Angled rubber tire bumper cushion + compact corner safety bollard
+          const tireMat = new THREE.MeshStandardMaterial({ color: 0x22262c, roughness: 0.88 });
+          const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
+          const beam = new THREE.Mesh(new THREE.BoxGeometry(bevel * 1.44, 0.46, 0.44), tireMat);
+          beam.position.set(cx, 0.23, cz);
+          beam.rotation.y = yaw;
+          beam.castShadow = true;
+          beam.receiveShadow = true;
+          this.pitchGroup.add(beam);
+
+          const trim = new THREE.Mesh(new THREE.BoxGeometry(bevel * 1.38, 0.08, 0.48), stripeMat);
+          trim.position.set(cx, 0.42, cz);
+          trim.rotation.y = yaw;
+          this.pitchGroup.add(trim);
+        } else if (arenaId === 'halisaha') {
+          // Soft padded corner cushion matching turf cage walls
+          const padMat = new THREE.MeshStandardMaterial({
+            color: sx < 0 ? TEAM_COLORS.blue.primary : TEAM_COLORS.red.primary,
+            roughness: 0.38,
+          });
+          const baseMat = new THREE.MeshStandardMaterial({ color: 0x1c2735, roughness: 0.55 });
+          const pad = new THREE.Mesh(new THREE.BoxGeometry(bevel * 1.48, 0.62, 0.44), padMat);
+          pad.position.set(cx, 0.31, cz);
+          pad.rotation.y = yaw;
+          pad.castShadow = true;
+          pad.receiveShadow = true;
+          this.pitchGroup.add(pad);
+
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(bevel * 1.48, 0.14, 0.48), baseMat);
+          cap.position.set(cx, 0.64, cz);
+          cap.rotation.y = yaw;
+          this.pitchGroup.add(cap);
+        } else {
+          // Orman: angled rustic mossy log + rounded corner stone
+          const logMat = new THREE.MeshStandardMaterial({ color: 0x6e4426, roughness: 0.92, flatShading: true });
+          const log = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, bevel * 1.45, 8), logMat);
+          log.rotation.z = Math.PI / 2;
+          log.rotation.y = yaw;
+          log.position.set(cx, 0.25, cz);
+          log.castShadow = true;
+          log.receiveShadow = true;
+          this.pitchGroup.add(log);
+
+          const rock = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(0.38, 0),
+            new THREE.MeshStandardMaterial({ color: 0x7e8790, roughness: 0.92, flatShading: true })
+          );
+          rock.scale.set(1.15, 0.62, 1.0);
+          rock.position.set(cx + sx * 0.28, 0.22, cz + sz * 0.28);
+          this.pitchGroup.add(rock);
+        }
+      }
     }
   }
 
@@ -816,22 +913,11 @@ export class GameRenderer {
         this.pitchGroup.add(bol);
       }
 
-      // Subtle corner bevel curb stones
-      for (const sz of [-1, 1]) {
-        const bev = new THREE.Mesh(new THREE.BoxGeometry(PHYSICS.CORNER_BEVEL * 1.4, 0.32, 0.36), curbMat);
-        bev.position.set(
-          sx * (pitch.halfL - PHYSICS.CORNER_BEVEL * 0.46),
-          0.16,
-          sz * (pitch.halfW - PHYSICS.CORNER_BEVEL * 0.46)
-        );
-        bev.rotation.y = sx * sz * (Math.PI / 4);
-        this.pitchGroup.add(bev);
-      }
-
       // Two chunky 3D stones/rocks resting on the ground marking the goalposts (NO crossbar, NO nets!)
       this._buildStreetStoneGoal(pitch, sx, rng);
       this._buildGkRail(pitch, sx, 'chrome');
     }
+    this._buildArenaCornerBumpers(pitch, 'sokak');
 
     // 2. Rows of stylized low-poly parked cars lining top (-Z) and bottom (+Z) sidelines as side barriers!
     const carColors = [0xe05252, 0x3b82f6, 0xf59e0b, 0x10b981, 0xf1f5f9, 0x8b5cf6, 0xec4899, 0x14b8a6, 0xf97316];
@@ -1128,20 +1214,9 @@ export class GameRenderer {
         this.pitchGroup.add(topBar);
       }
 
-      // Corner bevel kickboards
-      for (const sz of [-1, 1]) {
-        const bev = new THREE.Mesh(new THREE.BoxGeometry(PHYSICS.CORNER_BEVEL * 1.48, kickH + 0.04, 0.36), kickMat);
-        bev.position.set(
-          sx * (pitch.halfL - PHYSICS.CORNER_BEVEL * 0.46),
-          kickH * 0.5,
-          sz * (pitch.halfW - PHYSICS.CORNER_BEVEL * 0.46)
-        );
-        bev.rotation.y = sx * sz * (Math.PI / 4);
-        this.pitchGroup.add(bev);
-      }
-
       this._buildGoalAndRail(pitch, sx);
     }
+    this._buildArenaCornerBumpers(pitch, 'halisaha');
 
     // 3. Four warm evening corner floodlight poles positioned outside camera sightlines
     const lampMat = new THREE.MeshStandardMaterial({
@@ -1217,6 +1292,7 @@ export class GameRenderer {
       this._buildForestTreeGoal(pitch, sx);
       this._buildGkRail(pitch, sx, 'rustic');
     }
+    this._buildArenaCornerBumpers(pitch, 'orman');
 
     // 2. Surrounding forest framing (tall pines/trees behind -Z & outer ends; LOW bushes/rocks on near +Z!)
     const treePosList = [];
@@ -1427,36 +1503,8 @@ export class GameRenderer {
       this.pitchGroup.add(sideNet);
     }
 
-    // Signature FOOSBALL CHROME RAIL spanning across the goalmouth!
-    const railX = signX * (pitch.halfL - pitch.gkInset);
-    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe6edf5, roughness: 0.14, metalness: 0.88 });
-    const railLen = gHalfW * 2 + 1.5;
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, railLen, 16), chromeMat);
-    rod.rotation.x = Math.PI / 2;
-    rod.position.set(railX, 0.22, 0);
-    rod.receiveShadow = true;
-    this.pitchGroup.add(rod);
-
-    // Subtle recessed rail track strip on turf
-    const track = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.48, gHalfW * 2),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 })
-    );
-    track.rotation.x = -Math.PI / 2;
-    track.position.set(railX, 0.015, 0);
-    this.pitchGroup.add(track);
-
-    // Toy foosball end knobs / handles!
-    for (const sz of [-1, 1]) {
-      const mount = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.42, 12), teamMat);
-      mount.rotation.x = Math.PI / 2;
-      mount.position.set(railX, 0.24, sz * (gHalfW + 0.55));
-      this.pitchGroup.add(mount);
-
-      const handle = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), postMat);
-      handle.position.set(railX, 0.24, sz * (gHalfW + 0.82));
-      this.pitchGroup.add(handle);
-    }
+    // Signature curved arc goalkeeper track in front of the goal mouth!
+    this._buildGkRail(pitch, signX, 'chrome');
   }
 
   _buildToyBleachers(pitch) {
@@ -2010,13 +2058,37 @@ export class GameRenderer {
 
       if (p.kickAnim > 0) {
         const stretch = 1 + Math.sin(p.kickAnim * Math.PI) * 0.24;
+        rig.rotation.x = 0;
         rig.scale.set(stretch, 1 / Math.sqrt(stretch), stretch);
       } else if (p.bumpAnim > 0) {
         const pop = 1 + Math.sin(p.bumpAnim * Math.PI) * 0.18;
+        rig.rotation.x = 0;
         rig.scale.set(pop, 0.85, pop);
       } else if (p.gkDiveTimer > 0) {
-        rig.rotation.x = -(p.gkDiveDir || 1) * 0.38;
-        rig.scale.set(1.05, 0.92, 1.18);
+        if (p.gkDiveDir === 0) {
+          // Dead-center quick low spread block!
+          rig.rotation.x = 0;
+          rig.position.y = 0;
+          rig.scale.set(0.95, 0.72, 1.48);
+        } else {
+          // Full horizontal outstretched dive parallel to the ground along the arc!
+          const localDiveSign = (p.team === 'red' ? -1 : 1) * Math.sign(p.gkDiveDir);
+          rig.rotation.x = localDiveSign * 1.42;
+          rig.position.y = 0.56;
+          rig.scale.set(1.02, 1.18, 1.08);
+        }
+      } else if (p.gkRecoverTimer > 0) {
+        // Brief stand-up recovery after landing
+        const frac = clamp(p.gkRecoverTimer / (PHYSICS.GK_RECOVER_DURATION || 0.26), 0, 1);
+        if (p.gkDiveDir === 0) {
+          rig.rotation.x = 0;
+          rig.scale.set(1, 1 - 0.25 * frac, 1 + 0.35 * frac);
+        } else {
+          const localDiveSign = (p.team === 'red' ? -1 : 1) * Math.sign(p.gkDiveDir);
+          rig.rotation.x = localDiveSign * 1.42 * frac;
+          rig.position.y = 0.56 * frac;
+          rig.scale.set(1, 1 + 0.12 * frac, 1);
+        }
       } else {
         rig.rotation.x = 0;
         rig.scale.set(1, 1, 1);

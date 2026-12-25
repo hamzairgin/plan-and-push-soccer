@@ -143,7 +143,7 @@ export class InputController {
 
     // Right click triggers GK dive!
     if (e.button === 2 && ctx.localPlayer.role === 'gk') {
-      this.callbacks.onGkInput({ dive: true });
+      this.triggerGkDive();
       return;
     }
     if (e.button !== 0 && e.pointerType !== 'touch') return;
@@ -199,6 +199,24 @@ export class InputController {
     }
   }
 
+  getCurrentGkKeyDir() {
+    let dir = 0;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.keys.has('KeyW') || this.keys.has('ArrowUp')) {
+      dir -= 1;
+    }
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.keys.has('KeyS') || this.keys.has('ArrowDown')) {
+      dir += 1;
+    }
+    return dir;
+  }
+
+  triggerGkDive() {
+    const ctx = this.callbacks.getContext();
+    if (!ctx || !ctx.active || !ctx.localPlayer || ctx.localPlayer.role !== 'gk') return;
+    const diveDir = this.getCurrentGkKeyDir();
+    this.callbacks.onGkInput({ dive: true, diveDir });
+  }
+
   _handleKeyDown(e) {
     const code = e.code;
     this.keys.add(code);
@@ -212,7 +230,7 @@ export class InputController {
     if (ctx.localPlayer.role === 'gk') {
       if (code === 'Space') {
         e.preventDefault();
-        this.callbacks.onGkInput({ dive: true });
+        this.triggerGkDive();
       }
       return;
     }
@@ -237,13 +255,7 @@ export class InputController {
     const ctx = this.callbacks.getContext();
     if (!ctx || !ctx.active || !ctx.localPlayer || ctx.localPlayer.role !== 'gk') return;
 
-    let dir = 0;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) dir -= 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) dir += 1;
-    if (dir === 0) {
-      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) dir -= 1;
-      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) dir += 1;
-    }
+    const dir = this.getCurrentGkKeyDir();
 
     if (dir !== 0 || this.lastGkDir !== 0) {
       this.lastGkDir = dir;

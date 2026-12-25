@@ -918,7 +918,7 @@ $('btn-ready-carrier').addEventListener('click', () => input.callbacks.onReadyTo
 $('btn-ready-offball').addEventListener('click', () => input.callbacks.onReadyToggle());
 $('btn-gk-dive')?.addEventListener('click', () => {
   audio.playButton();
-  input.callbacks.onGkInput({ dive: true });
+  input.triggerGkDive();
 });
 
 $('btn-mute').addEventListener('click', () => {

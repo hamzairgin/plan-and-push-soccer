@@ -372,10 +372,8 @@ export class PeerMultiplayer {
             (pl) => pl.isBot || pl.role !== 'outfield' || pl.id === p.id || pl.ready
           );
           if (wasPhase === 'plan' && msg.ready && allOtherHumanReady) {
-            if (!this.hostSim.aiPlannedThisTurn) {
-              this.hostSim._computeAllBotPlans();
-              this.hostSim.aiPlannedThisTurn = true;
-            }
+            this.hostSim._computeAllBotPlans();
+            this.hostSim.aiPlannedThisTurn = true;
             this.lastTurnStartPkt = this.hostSim.exportTurnStartPacket();
           }
           this.hostSim.setPlayerReady(p.id, Boolean(msg.ready));
@@ -393,6 +391,7 @@ export class PeerMultiplayer {
             dir: msg.d,
             targetZ: msg.tz,
             dive: Boolean(msg.dv),
+            diveDir: msg.dd,
           });
         }
       }
@@ -598,10 +597,8 @@ export class PeerMultiplayer {
       const prevPhase = this.hostSim.phase;
       // Save exact locked plans right before automatic PLAN -> PUSH transition!
       if (prevPhase === 'plan' && this.hostSim.phaseTimer - dt <= 0.01) {
-        if (!this.hostSim.aiPlannedThisTurn) {
-          this.hostSim._computeAllBotPlans();
-          this.hostSim.aiPlannedThisTurn = true;
-        }
+        this.hostSim._computeAllBotPlans();
+        this.hostSim.aiPlannedThisTurn = true;
         this.lastTurnStartPkt = this.hostSim.exportTurnStartPacket();
       }
 
@@ -930,10 +927,8 @@ export class PeerMultiplayer {
           // Ensure latest plan is relayed to teammates before launching!
           if (p.plan) this._relayTeamPlan(p.team, p.id, p.plan);
           if (wasPhase === 'plan' && ready) {
-            if (!this.hostSim.aiPlannedThisTurn) {
-              this.hostSim._computeAllBotPlans();
-              this.hostSim.aiPlannedThisTurn = true;
-            }
+            this.hostSim._computeAllBotPlans();
+            this.hostSim.aiPlannedThisTurn = true;
             this.lastTurnStartPkt = this.hostSim.exportTurnStartPacket();
           }
           this.hostSim.setPlayerReady(p.id, Boolean(ready));
@@ -963,7 +958,10 @@ export class PeerMultiplayer {
     const pkt = { type: 'gk_fast' };
     if (input.dir !== undefined) pkt.d = round2(input.dir);
     if (input.targetZ !== undefined) pkt.tz = round2(input.targetZ);
-    if (input.dive) pkt.dv = 1;
+    if (input.dive) {
+      pkt.dv = 1;
+      if (input.diveDir !== undefined) pkt.dd = Math.sign(input.diveDir);
+    }
     this._sendFast(null, pkt);
   }
 }
