@@ -99,11 +99,11 @@ export const PHYSICS = {
   SHOT_MIN_SPEED: 16.5,
   SHOT_MAX_SPEED: 30.0,
 
-  // Goalkeeper curved arc rail physics (balanced ~41% slower slide with smooth inertia & in-place sideways lean)
+  // Goalkeeper curved arc rail physics (short controlled lateral hop-and-stretch dive along the arc)
   GK_SPEED: 8.6,
-  GK_DIVE_SPEED: 0,
-  GK_DIVE_DURATION: 0.42,
-  GK_RECOVER_DURATION: 0.2,
+  GK_DIVE_GOAL_FRAC: 0.21,
+  GK_DIVE_DURATION: 0.36,
+  GK_RECOVER_DURATION: 0.22,
   GK_DIVE_COOLDOWN: 1.15,
   GK_ARC_BULGE_RATIO: 0.1,
   GK_ACCEL: 32.0,

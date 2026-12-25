@@ -751,17 +751,26 @@ export class MatchSimulation {
       let desiredVz = 0;
       let rate = PHYSICS.GK_DECEL;
       if (gk.gkDiveTimer > 0) {
-        // Anchored in-place sideways lean along the arc — no lateral/forward lunge burst
+        const diveDur = PHYSICS.GK_DIVE_DURATION || 0.36;
+        const midRem = Math.max(0, gk.gkDiveTimer - dt * 0.5);
         gk.gkDiveTimer = Math.max(0, gk.gkDiveTimer - dt);
-        desiredVz = 0;
-        rate = PHYSICS.GK_DECEL * 3.0;
+        if (gk.gkDiveDir !== 0) {
+          // Quadratic ease-out lateral displacement: ~21% of goal width over ~0.36s
+          const diveDist = this.pitch.goalHalfW * 2 * (PHYSICS.GK_DIVE_GOAL_FRAC || 0.21);
+          const remFrac = clamp(midRem / diveDur, 0, 1);
+          desiredVz = gk.gkDiveDir * ((2 * diveDist) / diveDur) * remFrac;
+          rate = 140.0;
+        } else {
+          desiredVz = 0;
+          rate = PHYSICS.GK_DECEL * 3.0;
+        }
         if (gk.gkDiveTimer <= 0) {
-          gk.gkRecoverTimer = PHYSICS.GK_RECOVER_DURATION || 0.2;
+          gk.gkRecoverTimer = PHYSICS.GK_RECOVER_DURATION || 0.22;
         }
       } else if ((gk.gkRecoverTimer || 0) > 0) {
         gk.gkRecoverTimer = Math.max(0, gk.gkRecoverTimer - dt);
         desiredVz = 0;
-        rate = PHYSICS.GK_DECEL * 1.4;
+        rate = PHYSICS.GK_DECEL * 1.8;
       } else if (gk.gkUseTarget) {
         const diff = gk.gkTargetZ - gk.z;
         desiredVz = clamp(diff * 5.2, -PHYSICS.GK_SPEED, PHYSICS.GK_SPEED);

@@ -2111,24 +2111,27 @@ export class GameRenderer {
           rig.position.y = 0;
           rig.scale.set(0.95, 0.72, 1.48);
         } else {
-          // Anchored sideways lean (~58 deg) toward the pressed side without lunging/dashing
+          // Short controlled hop-and-stretch (~60 deg lean + subtle parabolic hop) along the arc
           const localDiveSign = (p.team === 'red' ? -1 : 1) * Math.sign(p.gkDiveDir);
-          const ease = clamp(((PHYSICS.GK_DIVE_DURATION || 0.42) - p.gkDiveTimer) / 0.08, 0.35, 1);
-          rig.rotation.x = localDiveSign * 1.02 * ease;
-          rig.position.y = 0.06;
-          rig.scale.set(1.0, 1.06, 1.05);
+          const diveDur = PHYSICS.GK_DIVE_DURATION || 0.36;
+          const progress = clamp(1 - p.gkDiveTimer / diveDur, 0, 1);
+          const leanEase = clamp(progress / 0.22, 0.35, 1);
+          const hopY = Math.sin(progress * Math.PI) * 0.34;
+          rig.rotation.x = localDiveSign * 1.05 * leanEase;
+          rig.position.y = 0.05 + hopY;
+          rig.scale.set(1.0, 1.08, 1.06);
         }
       } else if (p.gkRecoverTimer > 0) {
         // Brief smooth recovery returning upright
-        const frac = clamp(p.gkRecoverTimer / (PHYSICS.GK_RECOVER_DURATION || 0.2), 0, 1);
+        const frac = clamp(p.gkRecoverTimer / (PHYSICS.GK_RECOVER_DURATION || 0.22), 0, 1);
         if (p.gkDiveDir === 0) {
           rig.rotation.x = 0;
           rig.scale.set(1, 1 - 0.25 * frac, 1 + 0.35 * frac);
         } else {
           const localDiveSign = (p.team === 'red' ? -1 : 1) * Math.sign(p.gkDiveDir);
-          rig.rotation.x = localDiveSign * 1.02 * frac;
-          rig.position.y = 0.06 * frac;
-          rig.scale.set(1, 1 + 0.06 * frac, 1);
+          rig.rotation.x = localDiveSign * 1.05 * frac;
+          rig.position.y = 0.05 * frac;
+          rig.scale.set(1, 1 + 0.08 * frac, 1 + 0.06 * frac);
         }
       } else {
         rig.rotation.x = 0;
