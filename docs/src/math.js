@@ -39,7 +39,7 @@ export function clampStrikePoint(hitX = 0, hitY = 0) {
 /**
  * Shared deterministic launch parameters used by BOTH simulation physics and 3D trajectory preview.
  */
-export function computeBallLaunchParams(action, length, hitX = 0, hitY = 0, customPassSpeed = null) {
+export function computeBallLaunchParams(action, length, hitX = 0, hitY = 0, customPassSpeed = null, goalDistFrac = null) {
   const isShoot = action === 'shoot' || action === 'first_time_shot';
   const sp = clampStrikePoint(hitX, hitY);
   const powerFrac = clamp(
@@ -60,12 +60,26 @@ export function computeBallLaunchParams(action, length, hitX = 0, hitY = 0, cust
   // Topspin drives the ball harder & faster; strong chips trade slight horizontal speed for loft height
   baseSpeed *= 1 + topspin * PHYSICS.TOPSPIN_SPEED_BONUS - chip * 0.14;
 
+  // Distance-scaled loft attenuation for shots:
+  // Close range (<= 28% pitch length) keeps full chip sensitivity (can chip GK or go over crossbar).
+  // Medium to long range smoothly attenuates vertical lift so far bottom hits dip back toward goal!
+  let loftScale = 1.0;
+  if (isShoot) {
+    const distFrac =
+      goalDistFrac !== null && Number.isFinite(goalDistFrac)
+        ? clamp(goalDistFrac, 0, 1)
+        : clamp(length / PHYSICS.MAX_SHOT_RANGE, 0, 1);
+    if (distFrac > 0.28) {
+      loftScale = lerp(1.0, 0.56, clamp((distFrac - 0.28) / 0.57, 0, 1));
+    }
+  }
+
   const baseLowVy = isShoot ? 0.55 + powerFrac * 0.65 : 0.3 + powerFrac * 0.35;
   const maxChipVy = isShoot ? PHYSICS.CHIP_MAX_VY_SHOOT : PHYSICS.CHIP_MAX_VY_PASS;
   const chipShape = isShoot ? Math.pow(chip, 1.05) : Math.pow(chip, 0.85);
   const vy =
     chip > 0.02
-      ? baseLowVy + chipShape * (maxChipVy - baseLowVy) * (0.65 + 0.35 * powerFrac)
+      ? baseLowVy + chipShape * (maxChipVy - baseLowVy) * (0.65 + 0.35 * powerFrac) * loftScale
       : Math.max(0.18, baseLowVy * (1 - topspin * 0.65));
 
   const dragMult = 1 - topspin * 0.22 + chip * 0.18;
@@ -77,6 +91,7 @@ export function computeBallLaunchParams(action, length, hitX = 0, hitY = 0, cust
     backspin: chip,
     topspin,
     powerFrac,
+    loftScale,
   };
 }
 
@@ -213,6 +228,8 @@ export function buildPlanFromAim(p0Input, p2Input, action, pitch, hitX = 0, hitY
   };
 
   const table = buildArcLengthTable(p0, p1, p2, 24);
+  const targetGoalX = p2.x >= p0.x ? pitch.halfL : -pitch.halfL;
+  const goalDistFrac = clamp(Math.abs(targetGoalX - p0.x) / Math.max(1, pitch.halfL * 2), 0, 1);
   return {
     action: safeAction,
     p0,
@@ -220,6 +237,7 @@ export function buildPlanFromAim(p0Input, p2Input, action, pitch, hitX = 0, hitY
     p2,
     hitX: sp.hitX,
     hitY: sp.hitY,
+    goalDistFrac: round2(goalDistFrac),
     passSpeed: safeAction === 'pass' && Number.isFinite(customPassSpeed) && customPassSpeed > 0
       ? round2(clamp(customPassSpeed, 4.8, PHYSICS.PASS_MAX_SPEED))
       : null,
@@ -269,7 +287,14 @@ export function sample3DTrajectory(plan, count = 24, outBuffer = null) {
     return { points: out, totalLength: table.totalLength };
   }
 
-  const params = computeBallLaunchParams(plan.action, table.totalLength, plan.hitX || 0, plan.hitY || 0);
+  const params = computeBallLaunchParams(
+    plan.action,
+    table.totalLength,
+    plan.hitX || 0,
+    plan.hitY || 0,
+    plan.passSpeed || null,
+    plan.goalDistFrac !== undefined ? plan.goalDistFrac : null
+  );
   const totalTime = table.totalLength / Math.max(4, params.speed * 0.94);
   const dt = totalTime / count;
 

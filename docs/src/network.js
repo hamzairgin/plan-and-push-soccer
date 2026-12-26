@@ -479,9 +479,11 @@ export class PeerMultiplayer {
         const p = this.hostSim.getPlayerByClient(cid);
         if (p) {
           const wasPhase = this.hostSim.phase;
-          const allOtherHumanReady = this.hostSim.players.every(
-            (pl) => pl.isBot || pl.role !== 'outfield' || pl.id === p.id || pl.ready
-          );
+          const allOtherHumanReady = this.hostSim.players.every((pl) => {
+            if (pl.isBot || pl.id === p.id) return true;
+            const mustPlan = pl.role === 'outfield' || (pl.role === 'gk' && this.hostSim.ball.ownerId === pl.id);
+            return !mustPlan || pl.ready;
+          });
           if (wasPhase === 'plan' && msg.ready && allOtherHumanReady) {
             this.hostSim._computeAllBotPlans();
             this.hostSim.aiPlannedThisTurn = true;
@@ -503,6 +505,7 @@ export class PeerMultiplayer {
             targetZ: msg.tz,
             dive: Boolean(msg.dv),
             diveDir: msg.dd,
+            wantJump: Boolean(msg.jp),
           });
         }
       }
@@ -1001,6 +1004,7 @@ export class PeerMultiplayer {
       kitId: cfg.kitId || 'turquoise_gold',
       teamSize: this.teamSize,
       arenaMode: cfg.arenaMode || 'random',
+      rulesMode: cfg.rulesMode || 'normal',
       isCoop: true,
     });
     this.tournamentMatchHandled = false;
@@ -1027,6 +1031,7 @@ export class PeerMultiplayer {
     this.hostSim = new MatchSimulation({
       teamSize: this.teamSize,
       arena: setup.arena,
+      realisticRules: Boolean(setup.realisticRules),
       teamKits: { ...setup.teamKits },
       slotAssignments: this.slots,
       isKnockout: true,
@@ -1043,6 +1048,7 @@ export class PeerMultiplayer {
       team: 'blue',
       teamSize: this.teamSize,
       arena: setup.arena,
+      realisticRules: Boolean(setup.realisticRules),
       teamKits: { ...setup.teamKits },
       isTournament: true,
       isKnockout: true,
@@ -1064,6 +1070,7 @@ export class PeerMultiplayer {
         team: 'blue',
         teamSize: this.teamSize,
         arena: setup.arena,
+        realisticRules: Boolean(setup.realisticRules),
         teamKits: { ...setup.teamKits },
         isTournament: true,
         isKnockout: true,
@@ -1380,6 +1387,7 @@ export class PeerMultiplayer {
     if (input.dive) {
       pkt.dv = 1;
       if (input.diveDir !== undefined) pkt.dd = Math.sign(input.diveDir);
+      if (input.wantJump) pkt.jp = 1;
     }
     this._sendFast(null, pkt);
   }

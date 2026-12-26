@@ -9,9 +9,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Plan &amp; Push Soccer" />
   <meta name="theme-color" content="#0d1b2a" />
-  <link rel="manifest" href="manifest.json?v=20261226_v6" />
+  <link rel="manifest" href="manifest.json?v=20261226_v7" />
   <title>Plan &amp; Push Soccer 3D</title>
-  <link rel="stylesheet" href="styles.css?v=20261226_v6" />
+  <link rel="stylesheet" href="styles.css?v=20261226_v7" />
 </head>
 <body>
   <canvas id="game-canvas"></canvas>
@@ -169,7 +169,10 @@
   <!-- ========== TOURNAMENT SETUP SCREEN ========== -->
   <div id="tournament-setup-screen" class="overlay hidden">
     <div class="modal-card glass-panel tourn-setup-card">
-      <h2 class="modal-title" data-i18n="tourn_setup_title">🏆 Turnuva Modu</h2>
+      <div class="modal-header-row">
+        <h2 class="modal-title" style="margin:0;" data-i18n="tourn_setup_title">🏆 Turnuva Modu</h2>
+        <button id="btn-tourn-character" class="char-btn" type="button" data-i18n="btn_character">👕 Karakterim</button>
+      </div>
 
       <div class="tourn-top-grid">
         <div class="input-group">
@@ -185,6 +188,14 @@
         </div>
       </div>
 
+      <div class="menu-section" style="margin:0;">
+        <div class="section-label" data-i18n="tourn_rules_label">TURNUVA KURALLARI</div>
+        <div class="toggle-group" id="tourn-rules-mode">
+          <button class="toggle-btn active" type="button" data-rules="normal" data-i18n="tourn_rules_normal">⚡ Normal Mod</button>
+          <button class="toggle-btn" type="button" data-rules="realistic" data-i18n="tourn_rules_realistic">🏟️ Gerçekçi Mod</button>
+        </div>
+      </div>
+
       <div class="tourn-row-grid">
         <div class="menu-section" style="margin:0;">
           <div class="section-label" data-i18n="label_match_size">MAÇ BOYUTU</div>
@@ -195,7 +206,7 @@
             <button class="pill-btn" type="button" data-size="5">5v5</button>
           </div>
         </div>
-        <div class="menu-section" style="margin:0;">
+        <div id="tourn-arena-wrap" class="menu-section" style="margin:0;">
           <div class="section-label" data-i18n="label_arena">SAHA SEÇİMİ</div>
           <div class="arena-pills compact" id="tourn-arena-pills">
             <button class="pill-btn arena-btn" type="button" data-arena="sokak" data-i18n="arena_sokak">🚗 Sokak</button>
@@ -205,6 +216,7 @@
           </div>
         </div>
       </div>
+      <div id="tourn-arena-rule" class="arena-rule-notice"></div>
 
       <div class="menu-section" style="margin:0;">
         <div class="section-label" data-i18n="tourn_kit_label">TAKIM FORMASI</div>
@@ -272,7 +284,10 @@
   <!-- ========== TRAINING SETUP OVERLAY ========== -->
   <div id="training-screen" class="overlay hidden">
     <div class="modal-card glass-panel">
-      <h2 class="modal-title" data-i18n="train_title">⚽ Antrenman Modu</h2>
+      <div class="modal-header-row">
+        <h2 class="modal-title" style="margin:0;" data-i18n="train_title">⚽ Antrenman Modu</h2>
+        <button id="btn-train-character" class="char-btn" type="button" data-i18n="btn_character">👕 Karakterim</button>
+      </div>
       <div class="menu-section">
         <div class="section-label" data-i18n="label_match_size">MAÇ BOYUTU</div>
         <div class="size-pills" id="train-size-pills">
@@ -290,6 +305,7 @@
           <button class="pill-btn arena-btn" data-arena="halisaha" data-i18n="arena_halisaha">🏟️ Halısaha</button>
           <button class="pill-btn arena-btn" data-arena="orman" data-i18n="arena_orman">🌲 Orman</button>
         </div>
+        <div id="train-arena-rule" class="arena-rule-notice"></div>
       </div>
 
       <div class="row-two">
@@ -358,6 +374,7 @@
             <button class="pill-btn arena-btn" data-arena="orman" data-i18n="arena_orman">🌲 Orman</button>
           </div>
         </div>
+        <div id="online-arena-rule" class="arena-rule-notice"></div>
       </div>
 
       <div class="tip-box" style="margin-bottom:8px;" data-i18n-html="online_tip">
@@ -441,6 +458,7 @@
             <span data-i18n="lobby_fill_bots">AI Bot Doldur</span>
           </label>
         </div>
+        <div id="lobby-arena-rule" class="arena-rule-notice" style="width:100%;margin-top:2px;"></div>
       </div>
 
       <div class="teams-grid">
@@ -525,13 +543,14 @@
 
       <div id="control-bar" class="control-bar">
         <div id="carrier-actions" class="bar-group hidden">
+          <div id="gk-dist-pill" class="role-pill gk-pill hidden"></div>
           <button class="action-btn shoot active" data-action="shoot">
             <kbd>1</kbd> <span class="act-ico">🚀</span> <span class="act-lbl" data-i18n="hud_act_shoot">ŞUT</span>
           </button>
           <button class="action-btn pass" data-action="pass">
             <kbd>2</kbd> <span class="act-ico">🎯</span> <span class="act-lbl" data-i18n="hud_act_pass">PAS</span>
           </button>
-          <button class="action-btn dribble" data-action="dribble">
+          <button id="btn-action-dribble" class="action-btn dribble" data-action="dribble">
             <kbd>3</kbd> <span class="act-ico">⚡</span> <span class="act-lbl" data-i18n="hud_act_dribble">DRİBLİNG</span>
           </button>
           <button id="btn-ready-carrier" class="ready-btn">HAZIR! <kbd>Space</kbd></button>
@@ -727,7 +746,7 @@
 
   <div id="global-toast" class="global-toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="vendor/peerjs.min.js?v=20261226_v6"></script>
-  <script type="module" src="src/main.js?v=20261226_v6"></script>
+  <script src="vendor/peerjs.min.js?v=20261226_v7"></script>
+  <script type="module" src="src/main.js?v=20261226_v7"></script>
 </body>
 </html>

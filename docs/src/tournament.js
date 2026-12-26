@@ -54,13 +54,17 @@ export function createTournament({
   kitId = 'turquoise_gold',
   teamSize = 3,
   arenaMode = 'random',
+  rulesMode = 'normal',
   isCoop = false,
 } = {}) {
   const safeKit = sanitizeKitId(kitId);
   const kitMeta = TEAM_KITS[safeKit];
   const cleanName = String(teamName || 'FC Striker').trim().slice(0, 18) || 'FC Striker';
   const safeSize = Math.max(2, Math.min(5, Math.round(Number(teamSize) || 3)));
-  const safeArenaMode = arenaMode === 'random' ? 'random' : sanitizeArenaId(arenaMode);
+  const safeRulesMode = rulesMode === 'realistic' ? 'realistic' : 'normal';
+  const safeArenaMode = safeRulesMode === 'realistic'
+    ? 'gercekci'
+    : (arenaMode === 'random' ? 'random' : sanitizeArenaId(arenaMode));
 
   const playerTeam = {
     id: 'player_club',
@@ -114,11 +118,12 @@ export function createTournament({
       kitId: safeKit,
       teamSize: safeSize,
       arenaMode: safeArenaMode,
+      rulesMode: safeRulesMode,
       isCoop: Boolean(isCoop),
     },
     teams,
     rounds,
-    roundArenas: buildRoundArenas(safeArenaMode),
+    roundArenas: safeRulesMode === 'realistic' ? ['gercekci', 'gercekci', 'gercekci', 'gercekci'] : buildRoundArenas(safeArenaMode),
     currentRound: 0,
     status: 'active', // 'active' | 'champion' | 'eliminated'
     eliminatedRound: null,
@@ -156,6 +161,7 @@ export function getMatchSetupForCurrentRound(tourn) {
     roundIndex: rIdx,
     roundKey: ROUND_KEYS[rIdx] || 'final',
     arena: tourn.roundArenas[rIdx] || DEFAULT_ARENA,
+    realisticRules: tourn.config?.rulesMode === 'realistic',
     aiDifficulty: ROUND_AI_DIFFICULTY[rIdx] || 1.1,
     teamSize: tourn.config.teamSize,
     playerTeam,

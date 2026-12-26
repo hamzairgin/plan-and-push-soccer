@@ -69,6 +69,7 @@ export const TIMINGS = {
   GOAL_CELEBRATION_DURATION: 2.4,
   HALFTIME_BANNER_DURATION: 2.6,
   GOLDEN_GOAL_BANNER_DURATION: 2.4,
+  RESTART_BANNER_DURATION: 1.05,
   MATCH_REAL_DURATION: 180.0,
   HALFTIME_REAL_SEC: 90.0,
   SETTLE_MIN_TIME: 1.1,
@@ -126,6 +127,9 @@ export const PHYSICS = {
   PLAYER_HEIGHT: 1.85,
   GK_REACH_HEIGHT: 2.4,
   GK_DIVE_REACH_HEIGHT: 2.95,
+  GK_JUMP_DURATION: 0.44,
+  GK_JUMP_REACH_HEIGHT: 3.22,
+  HALISAHA_CEILING_Y: 5.4,
   CHIP_MAX_VY_SHOOT: 21.5,
   CHIP_MAX_VY_PASS: 17.5,
   TOPSPIN_SPEED_BONUS: 0.1,
@@ -266,6 +270,12 @@ export const ARENAS = {
     label: 'Orman',
     icon: '🌲',
     desc: 'Doğal çim • Ağaç direkler • Orman açıklığı',
+  },
+  gercekci: {
+    id: 'gercekci',
+    label: 'Stadyum',
+    icon: '🏟️',
+    desc: 'Gerçekçi saha • Taç, Aut ve Korner aktif',
   },
 };
 

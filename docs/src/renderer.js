@@ -413,6 +413,7 @@ export class GameRenderer {
       sokak: createSkyTexture('#5ab6ff', '#9dd8ff', '#e4f2fb', '#dfe6ec'),
       halisaha: createSkyTexture('#091326', '#14294a', '#24416b', '#1b2b44'),
       orman: createSkyTexture('#56c1ff', '#9ce0ff', '#ddf7cf', '#c9ebb8'),
+      gercekci: createSkyTexture('#3b82f6', '#7ec8ff', '#dceeff', '#c8f0cf'),
     };
     this.scene = new THREE.Scene();
     this.scene.background = this.skyTextures.sokak;
@@ -741,6 +742,8 @@ export class GameRenderer {
       this._buildHalisahaArena(pitch, swappedFlag);
     } else if (safeArena === 'orman') {
       this._buildOrmanArena(pitch, swappedFlag);
+    } else if (safeArena === 'gercekci') {
+      this._buildGercekciArena(pitch, swappedFlag);
     } else {
       this._buildSokakArena(pitch, swappedFlag);
     }
@@ -830,64 +833,98 @@ export class GameRenderer {
     }
   }
 
-  // ==================== ARENA-STYLED CIRCULAR PINBALL CORNER BUMPERS ====================
+  // ==================== ARENA-STYLED INSIDE-ONLY QUARTER-CIRCLE CORNER BUMPERS ====================
   _buildArenaCornerBumpers(pitch, arenaId, sidesSwapped = false) {
     const bumperR = PHYSICS.CORNER_BUMPER_RADIUS || PHYSICS.CORNER_BEVEL || 2.15;
+    // CylinderGeometry maps theta -> (r*sin(t), y, r*cos(t)).
+    // Pick exact thetaStart for each corner so ONLY the 90° interior arc inside the pitch renders!
+    const getThetaStart = (sx, sz) => {
+      if (sx < 0 && sz < 0) return 0;               // (+x, +z) inward
+      if (sx < 0 && sz > 0) return Math.PI * 0.5;   // (+x, -z) inward
+      if (sx > 0 && sz > 0) return Math.PI;         // (-x, -z) inward
+      return Math.PI * 1.5;                         // (-x, +z) inward
+    };
+
     for (const sx of [-1, 1]) {
       const sideColor = this._goalSideColor(sx, sidesSwapped);
       for (const sz of [-1, 1]) {
         const cx = sx * pitch.halfL;
         const cz = sz * pitch.halfW;
+        const thetaStart = getThetaStart(sx, sz);
 
         if (arenaId === 'sokak') {
-          // Circular rubber tire bumper cylinder + crisp yellow pinball cap ring
-          const tireMat = new THREE.MeshStandardMaterial({ color: 0x22262c, roughness: 0.85 });
-          const ringMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.38 });
-          const centerMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.65 });
+          const tireMat = new THREE.MeshStandardMaterial({ color: 0x22262c, roughness: 0.85, side: THREE.DoubleSide });
+          const ringMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.38, side: THREE.DoubleSide });
+          const centerMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.65, side: THREE.DoubleSide });
 
-          const body = new THREE.Mesh(new THREE.CylinderGeometry(bumperR, bumperR, 0.44, 24), tireMat);
+          const body = new THREE.Mesh(
+            new THREE.CylinderGeometry(bumperR, bumperR, 0.44, 16, 1, false, thetaStart, Math.PI * 0.5),
+            tireMat
+          );
           body.position.set(cx, 0.22, cz);
           this.pitchGroup.add(body);
 
-          const topRing = new THREE.Mesh(new THREE.CylinderGeometry(bumperR * 0.92, bumperR * 0.96, 0.08, 24), ringMat);
+          const topRing = new THREE.Mesh(
+            new THREE.CylinderGeometry(bumperR * 0.94, bumperR * 0.97, 0.08, 16, 1, false, thetaStart, Math.PI * 0.5),
+            ringMat
+          );
           topRing.position.set(cx, 0.48, cz);
           this.pitchGroup.add(topRing);
 
-          const cap = new THREE.Mesh(new THREE.CylinderGeometry(bumperR * 0.68, bumperR * 0.68, 0.1, 20), centerMat);
+          const cap = new THREE.Mesh(
+            new THREE.CylinderGeometry(bumperR * 0.7, bumperR * 0.7, 0.1, 14, 1, false, thetaStart, Math.PI * 0.5),
+            centerMat
+          );
           cap.position.set(cx, 0.51, cz);
           this.pitchGroup.add(cap);
         } else if (arenaId === 'halisaha') {
-          // Glossy circular pinball cage bumper tinted per defending goal side
-          const padMat = new THREE.MeshStandardMaterial({ color: sideColor, roughness: 0.32, metalness: 0.1 });
-          const trimMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.28 });
-          const coreMat = new THREE.MeshStandardMaterial({ color: 0x1c2735, roughness: 0.5 });
+          const padMat = new THREE.MeshStandardMaterial({ color: sideColor, roughness: 0.32, metalness: 0.1, side: THREE.DoubleSide });
+          const trimMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.28, side: THREE.DoubleSide });
+          const coreMat = new THREE.MeshStandardMaterial({ color: 0x1c2735, roughness: 0.5, side: THREE.DoubleSide });
 
-          const body = new THREE.Mesh(new THREE.CylinderGeometry(bumperR, bumperR, 0.62, 24), padMat);
+          const body = new THREE.Mesh(
+            new THREE.CylinderGeometry(bumperR, bumperR, 0.62, 16, 1, false, thetaStart, Math.PI * 0.5),
+            padMat
+          );
           body.position.set(cx, 0.31, cz);
           this.pitchGroup.add(body);
 
-          const whiteRing = new THREE.Mesh(new THREE.CylinderGeometry(bumperR * 0.88, bumperR * 0.92, 0.1, 24), trimMat);
+          const whiteRing = new THREE.Mesh(
+            new THREE.CylinderGeometry(bumperR * 0.9, bumperR * 0.93, 0.1, 16, 1, false, thetaStart, Math.PI * 0.5),
+            trimMat
+          );
           whiteRing.position.set(cx, 0.67, cz);
           this.pitchGroup.add(whiteRing);
 
-          const core = new THREE.Mesh(new THREE.CylinderGeometry(bumperR * 0.62, bumperR * 0.66, 0.12, 20), coreMat);
+          const core = new THREE.Mesh(
+            new THREE.CylinderGeometry(bumperR * 0.65, bumperR * 0.68, 0.12, 14, 1, false, thetaStart, Math.PI * 0.5),
+            coreMat
+          );
           core.position.set(cx, 0.72, cz);
           this.pitchGroup.add(core);
         } else {
-          // Orman: rounded rustic stone & timber stump circular pinball bumper
-          const stumpMat = new THREE.MeshStandardMaterial({ color: 0x6e4426, roughness: 0.9, flatShading: true });
-          const ringMat = new THREE.MeshStandardMaterial({ color: 0x4cb850, roughness: 0.82, flatShading: true });
-          const woodTopMat = new THREE.MeshStandardMaterial({ color: 0xc29b6d, roughness: 0.86, flatShading: true });
+          const stumpMat = new THREE.MeshStandardMaterial({ color: 0x6e4426, roughness: 0.9, flatShading: true, side: THREE.DoubleSide });
+          const ringMat = new THREE.MeshStandardMaterial({ color: 0x4cb850, roughness: 0.82, flatShading: true, side: THREE.DoubleSide });
+          const woodTopMat = new THREE.MeshStandardMaterial({ color: 0xc29b6d, roughness: 0.86, flatShading: true, side: THREE.DoubleSide });
 
-          const body = new THREE.Mesh(new THREE.CylinderGeometry(bumperR * 0.98, bumperR, 0.5, 20), stumpMat);
+          const body = new THREE.Mesh(
+            new THREE.CylinderGeometry(bumperR * 0.98, bumperR, 0.5, 16, 1, false, thetaStart, Math.PI * 0.5),
+            stumpMat
+          );
           body.position.set(cx, 0.25, cz);
           this.pitchGroup.add(body);
 
-          const mossBand = new THREE.Mesh(new THREE.CylinderGeometry(bumperR * 0.94, bumperR * 0.96, 0.08, 20), ringMat);
+          const mossBand = new THREE.Mesh(
+            new THREE.CylinderGeometry(bumperR * 0.94, bumperR * 0.96, 0.08, 16, 1, false, thetaStart, Math.PI * 0.5),
+            ringMat
+          );
           mossBand.position.set(cx, 0.52, cz);
           this.pitchGroup.add(mossBand);
 
-          const topWood = new THREE.Mesh(new THREE.CylinderGeometry(bumperR * 0.76, bumperR * 0.78, 0.09, 18), woodTopMat);
+          const topWood = new THREE.Mesh(
+            new THREE.CylinderGeometry(bumperR * 0.76, bumperR * 0.78, 0.09, 14, 1, false, thetaStart, Math.PI * 0.5),
+            woodTopMat
+          );
           topWood.position.set(cx, 0.55, cz);
           this.pitchGroup.add(topWood);
         }
@@ -1249,7 +1286,26 @@ export class GameRenderer {
     }
     this._buildArenaCornerBumpers(pitch, 'halisaha', sidesSwapped);
 
-    // 3. Four warm evening corner floodlight poles positioned outside camera sightlines
+    // 3. Lightly rendered overhead ceiling net (ball bounces back in — never goes out!)
+    const ceilY = PHYSICS.HALISAHA_CEILING_Y || 5.4;
+    const ceilNetTex = this.wireTex.clone();
+    ceilNetTex.needsUpdate = true;
+    ceilNetTex.repeat.set(Math.max(8, Math.round(L * 0.7)), Math.max(5, Math.round(W * 0.7)));
+    const ceilNet = new THREE.Mesh(
+      new THREE.PlaneGeometry(L, W),
+      new THREE.MeshBasicMaterial({
+        map: ceilNetTex,
+        transparent: true,
+        opacity: 0.11,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ceilNet.rotation.x = Math.PI / 2;
+    ceilNet.position.y = ceilY;
+    this.pitchGroup.add(ceilNet);
+
+    // 4. Four warm evening corner floodlight poles positioned outside camera sightlines
     const lampMat = new THREE.MeshStandardMaterial({
       color: 0xfff8e1,
       emissive: 0xffe8a3,
@@ -1272,6 +1328,69 @@ export class GameRenderer {
         this.pitchGroup.add(head);
       }
     }
+  }
+
+  // ==================== ARENA 4: GERÇEKÇİ STADYUM (OPEN-AIR REGULATION PITCH) ====================
+  _buildGercekciArena(pitch, sidesSwapped = false) {
+    const L = pitch.halfL * 2;
+    const W = pitch.halfW * 2;
+
+    // Regulation striped lush green turf with crisp white touchlines, goal lines, penalty boxes & corner arcs
+    const turf = new THREE.Mesh(
+      new THREE.PlaneGeometry(L + 8.5, W + 8.5),
+      new THREE.MeshStandardMaterial({ color: 0x3da849, roughness: 0.9 })
+    );
+    turf.rotation.x = -Math.PI / 2;
+    turf.position.y = -0.025;
+    this.pitchGroup.add(turf);
+
+    const playable = new THREE.Mesh(
+      new THREE.PlaneGeometry(L, W),
+      new THREE.MeshStandardMaterial({ map: createPitchTexture(pitch), roughness: 0.82 })
+    );
+    playable.rotation.x = -Math.PI / 2;
+    playable.position.y = 0.0;
+    this.pitchGroup.add(playable);
+
+    // Wide outer stadium surround apron (dropped below y=0)
+    const surround = new THREE.Mesh(
+      new THREE.BoxGeometry(L + 36, 1.4, W + 40),
+      new THREE.MeshStandardMaterial({ color: 0x2f5e3e, roughness: 0.95 })
+    );
+    surround.position.y = -0.82;
+    this.pitchGroup.add(surround);
+
+    // Low distant trackside advertising boards WELL outside play area (+3.9 units from touchlines)
+    const boardMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.55 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 });
+    const backBoard = new THREE.Mesh(new THREE.BoxGeometry(L + 10, 0.75, 0.3), boardMat);
+    backBoard.position.set(0, 0.37, -(pitch.halfW + 4.1));
+    this.pitchGroup.add(backBoard);
+    const backTrim = new THREE.Mesh(new THREE.BoxGeometry(L + 10, 0.12, 0.34), trimMat);
+    backTrim.position.set(0, 0.8, -(pitch.halfW + 4.1));
+    this.pitchGroup.add(backTrim);
+
+    // Netted goals + curved GK arc rail — NO walls and NO corner bumpers!
+    for (const sx of [-1, 1]) {
+      this._buildGoalAndRail(pitch, sx, sidesSwapped);
+    }
+
+    // Subtle open-air corner flags marking exact corner arcs
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, roughness: 0.3 });
+    const flagMat = new THREE.MeshStandardMaterial({ color: 0xef4444, side: THREE.DoubleSide, roughness: 0.45 });
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.15, 6), poleMat);
+        pole.position.set(sx * pitch.halfL, 0.575, sz * pitch.halfW);
+        this.pitchGroup.add(pole);
+        const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 0.3), flagMat);
+        flag.position.set(sx * pitch.halfL - sx * 0.22, 1.0, sz * pitch.halfW);
+        this.pitchGroup.add(flag);
+      }
+    }
+
+    // Cheerful open-air bleachers far behind -Z only (zero camera obstruction)
+    this._buildToyBleachers(pitch);
   }
 
   // ==================== ARENA 3: ORMAN (FOREST PITCH) ====================
@@ -2033,6 +2152,14 @@ export class GameRenderer {
         const pop = 1 + Math.sin(p.bumpAnim * Math.PI) * 0.18;
         rig.rotation.x = 0;
         rig.scale.set(pop, 0.85, pop);
+      } else if ((p.gkJumpTimer || 0) > 0) {
+        // Vertical reaching high-ball jump save!
+        const jDur = PHYSICS.GK_JUMP_DURATION || 0.44;
+        const progress = clamp(1 - p.gkJumpTimer / jDur, 0, 1);
+        const jumpY = Math.sin(progress * Math.PI) * 1.18;
+        rig.rotation.x = 0;
+        rig.position.y = jumpY;
+        rig.scale.set(0.92, 1.16, 0.94);
       } else if (p.gkDiveTimer > 0) {
         if (p.gkDiveDir === 0) {
           // Dead-center quick low spread block!
@@ -2188,19 +2315,23 @@ export class GameRenderer {
           this._updateArrowRig(this.arrowPool[poolIdx++], shownPlan, true);
         }
 
-        const dColor =
-          shownPlan.action === 'shoot'
-            ? ACTION_COLORS.shoot
-            : shownPlan.action === 'first_time_shot'
-              ? ACTION_COLORS.first_time_shot
-              : shownPlan.action === 'pass'
-                ? ACTION_COLORS.pass
-                : shownPlan.action === 'dribble'
-                  ? ACTION_COLORS.dribble
-                  : 0x00f0ff;
+        const dColor = shownPlan.snappedFts
+          ? 0xffd43b
+          : shownPlan.snappedTargetId
+            ? 0x00f5d4
+            : shownPlan.action === 'shoot'
+              ? ACTION_COLORS.shoot
+              : shownPlan.action === 'first_time_shot'
+                ? ACTION_COLORS.first_time_shot
+                : shownPlan.action === 'pass'
+                  ? ACTION_COLORS.pass
+                  : shownPlan.action === 'dribble'
+                    ? ACTION_COLORS.dribble
+                    : 0x00f0ff;
         this.destMarker.visible = true;
         this.destMarker.position.set(shownPlan.p2.x, 0.09, shownPlan.p2.z);
-        this.destMarker.scale.setScalar(1 + Math.sin(this.time * 8.0) * 0.16);
+        const lockBoost = shownPlan.snappedTargetId ? 1.38 : 1.0;
+        this.destMarker.scale.setScalar((1 + Math.sin(this.time * (shownPlan.snappedTargetId ? 11.0 : 8.0)) * 0.16) * lockBoost);
         this.destMarker.material.color.setHex(dColor);
       }
     }
