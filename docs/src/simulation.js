@@ -8,7 +8,7 @@ import {
   getPitchConfig,
   isInOpponentPenaltyBox,
   sanitizeArenaId,
-} from './constants.js?v=20261226_planball_v2';
+} from './constants.js?v=20261226_cleanup';
 import {
   buildArcLengthTable,
   buildPlanFromAim,
@@ -23,13 +23,13 @@ import {
   minDistToSegment,
   resolveCornerBevel,
   round2,
-} from './math.js?v=20261226_planball_v2';
+} from './math.js?v=20261226_cleanup';
 import {
   DEFAULT_TEAM_KITS,
   generateBotAppearance,
   sanitizeAppearance,
   sanitizeKitId,
-} from './kits.js?v=20261226_planball_v2';
+} from './kits.js?v=20261226_cleanup';
 
 function getFormations(teamSize, pitch) {
   const halfL = pitch.halfL;
@@ -409,83 +409,6 @@ export class MatchSimulation {
       p.isBot = true;
       p.ready = true;
     }
-  }
-
-  buildSnapshotForTeam(viewerTeam, events = []) {
-    const playersOut = this.players.map((p) => {
-      const showPlan =
-        this.phase === 'plan' &&
-        p.plan !== null &&
-        (!viewerTeam || p.team === viewerTeam);
-      return {
-        id: p.id,
-        team: p.team,
-        role: p.role,
-        slotIndex: p.slotIndex,
-        name: p.name,
-        uid: p.uid || null,
-        appearance: p.appearance || null,
-        isBot: p.isBot,
-        x: Math.round(p.x * 1000) / 1000,
-        z: Math.round(p.z * 1000) / 1000,
-        vx: Math.round(p.vx * 100) / 100,
-        vz: Math.round(p.vz * 100) / 100,
-        facing: Math.round(p.facing * 1000) / 1000,
-        animPhase: Math.round(p.animPhase * 100) / 100,
-        kickAnim: Math.round(p.kickAnim * 100) / 100,
-        bumpAnim: Math.round(p.bumpAnim * 100) / 100,
-        gkDiveTimer: Math.round(p.gkDiveTimer * 100) / 100,
-        gkRecoverTimer: Math.round((p.gkRecoverTimer || 0) * 100) / 100,
-        gkJumpTimer: Math.round((p.gkJumpTimer || 0) * 100) / 100,
-        gkHasBall: Boolean(p.gkHasBall),
-        gkBallMode: p.gkBallMode || null,
-        gkDiveCooldown: Math.round(p.gkDiveCooldown * 100) / 100,
-        gkDiveDir: p.gkDiveDir,
-        ready: p.ready,
-        hasFirstTimeShot: Boolean(p.firstTimeShot),
-        plan: showPlan ? p.plan : null,
-      };
-    });
-
-    return {
-      teamSize: this.teamSize,
-      arena: this.arena,
-      teamKits: this.teamKits,
-      pitch: this.pitch,
-      phase: this.phase,
-      phaseTimer: Math.max(0, Math.round(this.phaseTimer * 100) / 100),
-      phaseDuration: this.phaseDuration,
-      turnNumber: this.turnNumber,
-      matchClockSec: Math.round(this.matchClockSec * 100) / 100,
-      half: this.half,
-      sidesSwapped: this.sidesSwapped,
-      isKnockout: this.isKnockout,
-      realisticRules: this.realisticRules,
-      isGoldenGoal: this.isGoldenGoal,
-      goldenGoalWon: this.goldenGoalWon,
-      blueTeamName: this.blueTeamName,
-      redTeamName: this.redTeamName,
-      score: { ...this.score },
-      lastScorerTeam: this.lastScorerTeam,
-      winnerTeam: this.winnerTeam,
-      players: playersOut,
-      ball: {
-        x: Math.round(this.ball.x * 1000) / 1000,
-        y: Math.round(this.ball.y * 1000) / 1000,
-        z: Math.round(this.ball.z * 1000) / 1000,
-        vx: Math.round(this.ball.vx * 100) / 100,
-        vz: Math.round(this.ball.vz * 100) / 100,
-        ownerId: this.ball.ownerId,
-        curveActive: this.ball.curveActive,
-        curveAction: this.ball.curveAction,
-        trail: this.ball.trail,
-      },
-      events,
-    };
-  }
-
-  getHumanPlayer() {
-    return this.getPlayer(this.humanId);
   }
 
   setPlayerPlan(playerId, rawPlan) {

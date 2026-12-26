@@ -1,10 +1,9 @@
 // Main application controller wiring menus, Training Mode, Dual-Channel PeerJS 60 FPS Multiplayer,
-// interactive Ball Strike Point widget, Graphics toggle (High/Low), and FPS & Ping telemetry.
-import * as THREE from '../vendor/three.module.js?v=20261226_planball_v2';
-import { ARENAS, DEFAULT_ARENA, PHYSICS, PITCH_CONFIGS, canUseFirstTimeShot, sanitizeArenaId } from './constants.js?v=20261226_planball_v2';
+// interactive Ball Strike Point widget, and FPS & Ping telemetry.
+import * as THREE from '../vendor/three.module.js?v=20261226_cleanup';
+import { ARENAS, DEFAULT_ARENA, PHYSICS, canUseFirstTimeShot, sanitizeArenaId } from './constants.js?v=20261226_cleanup';
 import {
   BOOT_COLORS,
-  DEFAULT_APPEARANCE,
   DEFAULT_TEAM_KITS,
   GLASSES_STYLES,
   HAIR_COLORS,
@@ -17,14 +16,14 @@ import {
   pickContrastingKit,
   sanitizeAppearance,
   sanitizeKitId,
-} from './kits.js?v=20261226_planball_v2';
-import { MatchSimulation } from './simulation.js?v=20261226_planball_v2';
-import { GameRenderer } from './renderer.js?v=20261226_planball_v2';
-import { InputController } from './input.js?v=20261226_planball_v2';
-import { ArcadeAudio } from './audio.js?v=20261226_planball_v2';
-import { PeerMultiplayer } from './network.js?v=20261226_planball_v2';
-import { buildPlanFromAim } from './math.js?v=20261226_planball_v2';
-import { getLang, setLang, t, applyDomTranslations } from './i18n.js?v=20261226_planball_v2';
+} from './kits.js?v=20261226_cleanup';
+import { MatchSimulation } from './simulation.js?v=20261226_cleanup';
+import { GameRenderer } from './renderer.js?v=20261226_cleanup';
+import { InputController } from './input.js?v=20261226_cleanup';
+import { ArcadeAudio } from './audio.js?v=20261226_cleanup';
+import { PeerMultiplayer } from './network.js?v=20261226_cleanup';
+import { buildPlanFromAim } from './math.js?v=20261226_cleanup';
+import { getLang, setLang, t, applyDomTranslations } from './i18n.js?v=20261226_cleanup';
 import {
   ROUND_KEYS,
   createTournament,
@@ -32,7 +31,7 @@ import {
   getPlayerCurrentMatch,
   getTeamById,
   recordPlayerMatchAndAdvance,
-} from './tournament.js?v=20261226_planball_v2';
+} from './tournament.js?v=20261226_cleanup';
 import {
   subscribeAuthState,
   signInWithGoogle,
@@ -47,8 +46,8 @@ import {
   fetchLeaderboard,
   resetAllLeaderboardStats,
   refreshUserProfile,
-} from '../firebase-auth.js?v=20261226_planball_v2';
-import { validateUsername } from '../profanity-filter.js?v=20261226_planball_v2';
+} from '../firebase-auth.js?v=20261226_cleanup';
+import { validateUsername } from '../profanity-filter.js?v=20261226_cleanup';
 
 const $ = (id) => document.getElementById(id);
 
@@ -110,28 +109,6 @@ const state = {
 
 let activeLbTab = 'goals';
 let activeLbMode = 'total';
-
-// Persist Graphics quality preference (High / Low)
-const savedGfx = (() => {
-  try {
-    return localStorage.getItem('ppsoccer_gfx') === 'low' ? 'low' : 'high';
-  } catch {
-    return 'high';
-  }
-})();
-function applyGraphicsMode(mode) {
-  const actual = renderer.setGraphicsMode(mode);
-  try {
-    localStorage.setItem('ppsoccer_gfx', actual);
-  } catch {}
-  const isLow = actual === 'low';
-  const hudBtn = $('btn-hud-gfx');
-  if (hudBtn) {
-    hudBtn.textContent = isLow ? t('hud_gfx_low') : t('hud_gfx_high');
-    hudBtn.classList.toggle('is-low', isLow);
-  }
-}
-applyGraphicsMode(savedGfx);
 
 function updateAudioControlsUI() {
   const muted = Boolean(audio.muted);
@@ -1345,11 +1322,6 @@ $('lobby-fill-bots').addEventListener('change', (e) => {
   net.setLobbyConfig({ fillBots: e.target.checked });
 });
 
-$('btn-hud-gfx').addEventListener('click', () => {
-  audio.playButton();
-  applyGraphicsMode(renderer.graphicsMode === 'high' ? 'low' : 'high');
-});
-
 $('btn-copy-invite').addEventListener('click', async () => {
   if (!state.lobby) return;
   audio.playButton();
@@ -1646,7 +1618,6 @@ function refreshLanguageUI() {
   applyDomTranslations();
   $('btn-lang-tr')?.classList.toggle('active', getLang() === 'tr');
   $('btn-lang-en')?.classList.toggle('active', getLang() === 'en');
-  applyGraphicsMode(renderer.graphicsMode);
   updateFullscreenButton();
   updateAudioControlsUI();
   updateStrikeWidgetUI(input.hitX || 0, input.hitY || 0);

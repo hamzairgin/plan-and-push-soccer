@@ -1,9 +1,9 @@
 // Dual-channel Zero-HoL Serverless P2P Multiplayer via PeerJS (WebRTC DataChannels)
 // - Reliable channel ('rel'): lobby updates, phase transitions, turn_start, ready, kickoff/goals
 // - Unreliable unordered channel ('fast'): 10 Hz plan previews, 18 Hz GK rail updates, 15 Hz soft corrections, ping/pong
-import { MatchSimulation } from './simulation.js?v=20261226_planball_v2';
-import { DEFAULT_ARENA, sanitizeArenaId } from './constants.js?v=20261226_planball_v2';
-import { clamp, round2 } from './math.js?v=20261226_planball_v2';
+import { MatchSimulation } from './simulation.js?v=20261226_cleanup';
+import { DEFAULT_ARENA, sanitizeArenaId } from './constants.js?v=20261226_cleanup';
+import { clamp, round2 } from './math.js?v=20261226_cleanup';
 import {
   DEFAULT_APPEARANCE,
   DEFAULT_TEAM_KITS,
@@ -11,12 +11,12 @@ import {
   resolveTeamKits,
   sanitizeAppearance,
   sanitizeKitId,
-} from './kits.js?v=20261226_planball_v2';
+} from './kits.js?v=20261226_cleanup';
 import {
   createTournament,
   getMatchSetupForCurrentRound,
   recordPlayerMatchAndAdvance,
-} from './tournament.js?v=20261226_planball_v2';
+} from './tournament.js?v=20261226_cleanup';
 
 const PEER_PREFIX = 'ppsoccer-v1-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -982,16 +982,6 @@ export class PeerMultiplayer {
     }
     if (config.fillBots !== undefined) {
       this.fillBots = Boolean(config.fillBots);
-    }
-    this._broadcastLobby();
-  }
-
-  setTournamentConfig(cfg) {
-    if (!this.isHost || this.roomMode !== 'tournament') return;
-    this.tournamentConfig = { ...(this.tournamentConfig || {}), ...(cfg || {}) };
-    if (cfg.teamSize !== undefined) {
-      this.teamSize = clamp(Math.round(Number(cfg.teamSize) || 3), 2, 5);
-      this._pruneSlotsForSize();
     }
     this._broadcastLobby();
   }

@@ -1,5 +1,5 @@
 // Bright 3D overhead renderer with 3 custom procedural arenas: Sokak, Halisaha, Orman (Three.js)
-import * as THREE from '../vendor/three.module.js?v=20261226_planball_v2';
+import * as THREE from '../vendor/three.module.js?v=20261226_cleanup';
 import {
   ACTION_COLORS,
   DEFAULT_ARENA,
@@ -7,9 +7,9 @@ import {
   TEAM_COLORS,
   getMaxRangeForAction,
   sanitizeArenaId,
-} from './constants.js?v=20261226_planball_v2';
-import { buildArcLengthTable, clamp, evalGkArc, sample3DTrajectory } from './math.js?v=20261226_planball_v2';
-import { t } from './i18n.js?v=20261226_planball_v2';
+} from './constants.js?v=20261226_cleanup';
+import { clamp, evalGkArc, sample3DTrajectory } from './math.js?v=20261226_cleanup';
+import { t } from './i18n.js?v=20261226_cleanup';
 import {
   DEFAULT_TEAM_KITS,
   TEAM_KITS,
@@ -17,7 +17,7 @@ import {
   buildToyCharacterMesh,
   pickGkKit,
   sanitizeKitId,
-} from './kits.js?v=20261226_planball_v2';
+} from './kits.js?v=20261226_cleanup';
 
 function createSeededRng(seed) {
   let s = seed % 2147483647;
@@ -402,9 +402,8 @@ export class GameRenderer {
     this.canvas = canvas;
     this.labelLayer = labelLayer;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.graphicsMode = 'high';
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    // Real-time shadow maps completely disabled on all presets for locked high FPS
+    // Real-time shadow maps permanently disabled for locked high FPS
     this.renderer.shadowMap.enabled = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
@@ -516,7 +515,6 @@ export class GameRenderer {
   }
 
   _applyArenaAtmosphere(arenaId) {
-    const isLow = this.graphicsMode === 'low';
     this.scene.background = this.skyTextures[arenaId] || this.skyTextures.sokak;
     const pageBg = arenaId === 'halisaha' ? '#1b2b44' : arenaId === 'orman' ? '#3b8f39' : '#383d45';
     document.documentElement.style.backgroundColor = pageBg;
@@ -546,7 +544,7 @@ export class GameRenderer {
       this.rimLight.color.set('#b8f0c8');
       this.rimLight.intensity = 0.38;
       this.renderer.toneMappingExposure = 1.06;
-      this.cloudsGroup.visible = !isLow;
+      this.cloudsGroup.visible = true;
     } else {
       // Sokak — bright daylight urban street
       this.scene.fog.color.set('#dbeaf5');
@@ -560,7 +558,7 @@ export class GameRenderer {
       this.rimLight.color.set('#a8d8ff');
       this.rimLight.intensity = 0.42;
       this.renderer.toneMappingExposure = 1.08;
-      this.cloudsGroup.visible = !isLow;
+      this.cloudsGroup.visible = true;
     }
   }
 
@@ -1715,32 +1713,6 @@ export class GameRenderer {
     }
   }
 
-  _buildToyTree(x, z, scale = 1) {
-    const g = new THREE.Group();
-    const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.28, 0.36, 1.5, 8),
-      new THREE.MeshStandardMaterial({ color: 0x9c6644, roughness: 0.9 })
-    );
-    trunk.position.y = 0.75;
-    g.add(trunk);
-
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x3ec95a, roughness: 0.65 });
-    const leafTop = new THREE.Mesh(new THREE.SphereGeometry(1.15, 10, 8), leafMat);
-    leafTop.position.y = 2.05;
-    g.add(leafTop);
-
-    const puff = new THREE.Mesh(
-      new THREE.SphereGeometry(0.78, 10, 8),
-      new THREE.MeshStandardMaterial({ color: 0x5be072, roughness: 0.65 })
-    );
-    puff.position.set(0.55, 1.65, 0.3);
-    g.add(puff);
-
-    g.position.set(x, 0, z);
-    g.scale.setScalar(scale);
-    this.pitchGroup.add(g);
-  }
-
   _applyViewOffset(w, h) {
     if (this.isMatchMode && (this.rightGutterPx > 0 || this.bottomGutterPx > 0)) {
       const compact = this._isCompactLandscape(w, h);
@@ -1832,21 +1804,6 @@ export class GameRenderer {
       return { x: this._tmpHit.x, z: this._tmpHit.z };
     }
     return null;
-  }
-
-  setGraphicsMode(mode) {
-    this.graphicsMode = mode === 'low' ? 'low' : 'high';
-    const isLow = this.graphicsMode === 'low';
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isLow ? 1.0 : 1.5));
-    // Real-time shadows stay OFF across both YÜKSEK and DÜŞÜK presets
-    this.renderer.shadowMap.enabled = false;
-    this.cloudsGroup.visible = !isLow && this.currentArena !== 'halisaha';
-    this.handleResize();
-    return this.graphicsMode;
-  }
-
-  toggleGraphicsMode() {
-    return this.setGraphicsMode(this.graphicsMode === 'high' ? 'low' : 'high');
   }
 
   _createToyPlayerMesh(player, teamKits = DEFAULT_TEAM_KITS) {

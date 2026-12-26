@@ -271,14 +271,6 @@ function tallyVotes(voteMap) {
   return counts;
 }
 
-export function getSortedVoteRanking(voteMap) {
-  const counts = tallyVotes(voteMap);
-  return KIT_ORDER.slice().sort((a, b) => {
-    if (counts[b] !== counts[a]) return counts[b] - counts[a];
-    return 0;
-  });
-}
-
 export function resolveTeamKits(blueVotes, redVotes) {
   const bCounts = tallyVotes(blueVotes);
   const rCounts = tallyVotes(redVotes);

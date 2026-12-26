@@ -23,8 +23,8 @@ import {
   getDocs,
   writeBatch,
 } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
-import { validateUsername } from './profanity-filter.js?v=20261226_planball_v2';
-import { DEFAULT_APPEARANCE, sanitizeAppearance } from './src/kits.js?v=20261226_planball_v2';
+import { validateUsername } from './profanity-filter.js?v=20261226_cleanup';
+import { DEFAULT_APPEARANCE, sanitizeAppearance } from './src/kits.js?v=20261226_cleanup';
 
 const firebaseConfig = {
   apiKey: "AIzaSyCqb0qtyTY8EctREa4BSlB21nIYhT7fblE",

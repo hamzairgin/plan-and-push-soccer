@@ -188,26 +188,6 @@ html, body {
   max-height: 98px;
 }
 
-.game-title {
-  margin: 0 0 18px 0;
-  font-size: 46px;
-  font-weight: 950;
-  line-height: 0.95;
-  color: var(--ink);
-  letter-spacing: -1px;
-  text-shadow: 0 4px 0 rgba(37, 137, 255, 0.18);
-}
-.game-title .amp {
-  color: var(--orange);
-}
-.game-title .sub-word {
-  display: block;
-  font-size: 32px;
-  color: var(--blue);
-  letter-spacing: 4px;
-  margin-top: 4px;
-}
-
 .modal-title {
   margin: 0 0 16px 0;
   font-size: 26px;
@@ -297,20 +277,6 @@ html, body {
   box-shadow: 0 4px 0 var(--blue-dark);
 }
 
-.size-desc {
-  margin-top: 8px;
-  font-size: 13px;
-  font-weight: 700;
-  color: #4f6785;
-}
-
-.mode-buttons {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-  margin: 18px 0 14px 0;
-}
-
 .cta-btn {
   border: 3px solid #fff;
   border-radius: 20px;
@@ -360,17 +326,6 @@ html, body {
 .sec-btn:hover { background: #e6eff8; }
 .sec-btn:active { transform: translateY(2px); }
 .accent-btn { background: var(--blue); color: #fff; border-color: #fff; box-shadow: 0 4px 0 var(--blue-dark); }
-
-.controls-strip {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  color: #546e8f;
-  background: #eef5fc;
-  padding: 10px 12px;
-  border-radius: 14px;
-}
 
 .row-two {
   display: grid;
@@ -462,48 +417,6 @@ html, body {
   flex-wrap: wrap;
 }
 
-.lobby-list-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 6px;
-}
-.link-btn {
-  border: none;
-  background: none;
-  color: var(--blue);
-  font-weight: 900;
-  cursor: pointer;
-}
-
-.room-list {
-  max-height: 150px;
-  overflow-y: auto;
-  background: #f0f6fc;
-  border-radius: 16px;
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.room-empty {
-  text-align: center;
-  color: #6b819c;
-  font-weight: 700;
-  padding: 18px;
-  font-size: 14px;
-}
-.room-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  background: #fff;
-  padding: 8px 14px;
-  border-radius: 12px;
-  box-shadow: 0 2px 0 #d5e2ee;
-  font-weight: 800;
-}
-
 .error-toast {
   margin-top: 10px;
   background: #ffe3e3;
@@ -549,10 +462,6 @@ html, body {
 .host-checks { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .bot-toggle { display: flex; align-items: center; gap: 6px; font-weight: 800; font-size: 13px; cursor: pointer; }
 
-.vis-toggle { display: flex; gap: 6px; }
-.vis-btn { padding: 8px 12px; font-size: 13px; white-space: nowrap; }
-.vis-btn.active { background: var(--blue); border-color: #fff; box-shadow: 0 3px 0 var(--blue-dark); }
-
 .vis-badge {
   font-size: 10px;
   font-weight: 900;
@@ -561,8 +470,6 @@ html, body {
   border-radius: 999px;
   vertical-align: middle;
 }
-.vis-badge.public { background: #d3f9d8; color: #0b7285; }
-.vis-badge.private { background: #ffe3e3; color: #a61e1e; }
 .vis-badge.host { background: #d0ebff; color: #1864ab; }
 .vis-badge.guest { background: #e5dbff; color: #5f3dc4; }
 
@@ -773,19 +680,6 @@ html, body {
 }
 .turn-text { font-size: 10px; font-weight: 800; color: #5b7290; white-space: nowrap; }
 
-.stadium-chip {
-  display: flex;
-  align-items: center;
-  padding: 4px 10px;
-  border-radius: 12px;
-  background: rgba(255, 249, 219, 0.95);
-  border: 2px solid #ffe066;
-  color: #5e4b00;
-  font-size: 11px;
-  font-weight: 800;
-  white-space: nowrap;
-}
-
 /* Top-Right Collapsible Settings Menu (expands left) */
 .settings-wrapper {
   position: absolute;
@@ -842,11 +736,6 @@ html, body {
   border-color: #ffa8a8;
   color: #a61e1e;
 }
-.drawer-btn.gfx-btn.is-low {
-  background: #ffe8cc;
-  border-color: #ffa94d;
-  color: #a64b00;
-}
 .drawer-btn.fs-btn.is-active {
   background: #d0ebff;
   border-color: #74c0fc;
@@ -876,27 +765,6 @@ html, body {
 .settings-wrapper.open .settings-gear {
   transform: rotate(60deg);
   background: #e7f5ff;
-}
-
-.menu-gfx-row {
-  margin-top: 10px;
-  display: flex;
-  justify-content: center;
-}
-.gfx-pill-btn {
-  border: 2px solid #d4e0ec;
-  background: #f4f8fc;
-  color: var(--ink);
-  font-weight: 900;
-  font-size: 12px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  cursor: pointer;
-}
-.gfx-pill-btn.is-low {
-  background: #ffe8cc;
-  border-color: #ffa94d;
-  color: #a64b00;
 }
 
 /* Right Dock Column (Strike Point directly above Action Buttons — zero overlap possible) */
@@ -1400,11 +1268,7 @@ html, body {
     max-height: 92dvh;
     overflow-y: auto;
   }
-  .game-title { font-size: 28px; margin-bottom: 10px; }
-  .game-title .sub-word { font-size: 19px; }
-  .mode-buttons { margin: 10px 0; gap: 10px; }
   .cta-btn { padding: 10px 14px; font-size: 16px; }
-  .controls-strip { font-size: 10.5px; padding: 6px 10px; }
   .modal-title { font-size: 20px; margin-bottom: 10px; }
   .menu-section { margin-bottom: 10px; }
   .tip-box { font-size: 11px; padding: 7px 10px; margin-bottom: 10px; }
@@ -1525,8 +1389,7 @@ html, body {
 }
 
 @media (max-width: 720px) and (orientation: portrait) {
-  .game-title { font-size: 34px; }
-  .mode-buttons, .row-two, .online-top-row, .teams-grid { grid-template-columns: 1fr; }
+  .row-two, .online-top-row, .teams-grid { grid-template-columns: 1fr; }
 }
 
 /* ========== AUTH LOADING, LOGIN, USERNAME SETUP & ACCOUNT BAR ========== */
@@ -1559,9 +1422,6 @@ html, body {
 .login-card {
   width: 440px;
   text-align: center;
-}
-.auth-title {
-  margin-bottom: 12px;
 }
 .invite-pill {
   display: inline-block;
@@ -1745,7 +1605,6 @@ html, body {
     width: min(460px, 92vw);
     padding: 12px 18px;
   }
-  .auth-title { font-size: 26px; margin-bottom: 8px; }
   .brand-logo-wrap,
   .auth-logo-wrap,
   .menu-logo-wrap {
@@ -2851,7 +2710,7 @@ html, body {
 /* Compact Mobile Landscape Tweaks */
 @media (max-height: 520px) {
   .menu-clean-card {
-    width: min(680px, 95vw);
+    width: min(760px, 96vw);
     padding: 9px 14px 8px;
     overflow: visible;
   }
