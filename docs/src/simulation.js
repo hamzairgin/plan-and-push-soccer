@@ -8,7 +8,7 @@ import {
   getPitchConfig,
   isInOpponentPenaltyBox,
   sanitizeArenaId,
-} from './constants.js?v=20261226_cleanup';
+} from './constants.js?v=20261226_env2';
 import {
   buildArcLengthTable,
   buildPlanFromAim,
@@ -23,13 +23,13 @@ import {
   minDistToSegment,
   resolveCornerBevel,
   round2,
-} from './math.js?v=20261226_cleanup';
+} from './math.js?v=20261226_env2';
 import {
   DEFAULT_TEAM_KITS,
   generateBotAppearance,
   sanitizeAppearance,
   sanitizeKitId,
-} from './kits.js?v=20261226_cleanup';
+} from './kits.js?v=20261226_env2';
 
 function getFormations(teamSize, pitch) {
   const halfL = pitch.halfL;
@@ -1111,67 +1111,86 @@ export class MatchSimulation {
       gk.x = curArc.x;
       gk.facing = curArc.facing;
 
-      // Bot GK predicts horizontal (x, z) AND vertical (y) intercept for aerial/lofted shots
-      // and triggers lateral dives or vertical upward jumps accordingly!
+      // Two-Phase AI GK reaction:
+      // Phase 1 (far/early): stay on feet and shuffle laterally to align with predicted crossing Z.
+      // Phase 2 (close window): decisive late vertical jump or angled reach dive.
+      gk._aiTrackingShot = false;
       if (gk.isBot) {
-        const oppScale = gk.team === 'red' ? clamp(this.aiDifficulty, 0.85, 1.3) : 1.0;
+        const oppScale = gk.team === 'red' ? clamp(this.aiDifficulty, 0.9, 1.28) : 1.0;
         const gkDelay = PHYSICS.GK_AI_REACTION_DELAY / oppScale;
         const dBall = this._getDelayedBall(gkDelay);
-        const headingToward =
-          (defendSign < 0 && dBall.vx < -1.2) ||
-          (defendSign > 0 && dBall.vx > 1.2);
+        const vxToward = defendSign < 0 ? -dBall.vx : dBall.vx;
+        const liveVxToward = defendSign < 0 ? -this.ball.vx : this.ball.vx;
+        const headingToward = vxToward > 1.2 || liveVxToward > 2.0;
 
         let targetZ = 0;
         let trackingShot = false;
         if (headingToward) {
-          const timeToGoal = Math.abs((curArc.x - dBall.x) / (dBall.vx || -1));
-          if (timeToGoal < 1.35) {
+          const distToGoal = Math.abs(curArc.x - this.ball.x);
+          const effVx = Math.max(1.5, liveVxToward > 1.2 ? liveVxToward : vxToward);
+          const timeToGoal = distToGoal / effVx;
+          if (timeToGoal < 1.85) {
             trackingShot = true;
-            let predictedZ = dBall.z + dBall.vz * timeToGoal * 0.9;
+            gk._aiTrackingShot = true;
+            let predictedZ = this.ball.z + this.ball.vz * timeToGoal * 0.96;
             // If ball is actively following a curved Bezier path, sample horizontal curve intercept!
             if (this.ball.curveActive && this.ball.curveTable) {
               const totalL = this.ball.curveTable.totalLength;
               const startD = this.ball.curveDist || 0;
               let bestDx = Infinity;
-              const steps = 16;
+              let bestPt = null;
+              const steps = 20;
               for (let s = 0; s <= steps; s++) {
                 const sd = startD + ((totalL - startD) * s) / steps;
                 const pt = this.ball.curveTable.sampleAtDistance(sd);
                 const errX = Math.abs(pt.x - curArc.x);
                 if (errX < bestDx) {
                   bestDx = errX;
+                  bestPt = pt;
                   predictedZ = pt.z;
                 }
               }
+              // Extrapolate along end tangent if the planned curve finishes short of the goal line
+              if (bestPt && bestDx > 0.45 && Math.abs(bestPt.tx) > 0.12) {
+                const remainT = (curArc.x - bestPt.x) / bestPt.tx;
+                if (remainT > 0 && remainT < 14) {
+                  predictedZ = bestPt.z + bestPt.tz * remainT;
+                }
+              }
             }
-            predictedZ += Math.sin(this.simTime * 2.9 + (gk.team === 'blue' ? 0 : 1.7)) * (0.14 / oppScale);
+            predictedZ += Math.sin(this.simTime * 2.4 + (gk.team === 'blue' ? 0 : 1.7)) * (0.06 / oppScale);
             targetZ = clamp(predictedZ, -maxZ, maxZ);
 
-            // Vertical high-ball jump save prediction when shot passes above GK's head below crossbar!
-            const predictedY = Math.max(
-              PHYSICS.BALL_RADIUS,
-              this.ball.y + this.ball.vy * timeToGoal - 0.5 * PHYSICS.GRAVITY * timeToGoal * timeToGoal
-            );
+            // Predict vertical crossing height at timeToGoal (with single ground bounce approximation)
+            let predictedY = this.ball.y + this.ball.vy * timeToGoal - 0.5 * PHYSICS.GRAVITY * timeToGoal * timeToGoal;
+            if (predictedY < PHYSICS.BALL_RADIUS && this.ball.vy < 0 && this.ball.y > PHYSICS.BALL_RADIUS) {
+              const bDisc = this.ball.vy * this.ball.vy + 2 * PHYSICS.GRAVITY * (this.ball.y - PHYSICS.BALL_RADIUS);
+              const tHit = (this.ball.vy + Math.sqrt(Math.max(0, bDisc))) / PHYSICS.GRAVITY;
+              if (tHit > 0 && tHit < timeToGoal) {
+                const rem = timeToGoal - tHit;
+                const vyAfter = Math.abs(this.ball.vy - PHYSICS.GRAVITY * tHit) * (PHYSICS.BALL_BOUNCE_Y || 0.54);
+                predictedY = PHYSICS.BALL_RADIUS + vyAfter * rem - 0.5 * PHYSICS.GRAVITY * rem * rem;
+              }
+            }
+            predictedY = Math.max(PHYSICS.BALL_RADIUS, predictedY);
+
             const barY = this.pitch.goalHeight || 3.15;
-            if (
-              timeToGoal < 0.58 &&
-              Math.abs(targetZ - gk.z) <= 1.3 &&
-              predictedY >= 1.5 &&
-              predictedY <= barY + 0.15 &&
+            const diveTriggerDist = Math.max(6.2, this.pitch.penaltyL * 1.15);
+            const inLateWindow =
+              timeToGoal > 0.02 &&
+              ((distToGoal <= diveTriggerDist && timeToGoal <= 0.46) || timeToGoal <= 0.42);
+            const readyToAct =
               gk.gkDiveCooldown <= 0 &&
+              gk.gkDiveTimer <= 0 &&
               (gk.gkJumpTimer || 0) <= 0 &&
-              (gk.gkRecoverTimer || 0) <= 0
-            ) {
-              this._triggerGkDive(gk, 0, true);
-            } else if (
-              Math.abs(dBall.vx) > 7.5 / Math.sqrt(oppScale) &&
-              Math.abs(targetZ - gk.z) > 0.75 &&
-              timeToGoal < 0.72 &&
-              gk.gkDiveCooldown <= 0 &&
-              (gk.gkJumpTimer || 0) <= 0 &&
-              (gk.gkRecoverTimer || 0) <= 0
-            ) {
-              this._triggerGkDive(gk, Math.sign(targetZ - gk.z), false);
+              (gk.gkRecoverTimer || 0) <= 0;
+
+            if (inLateWindow && readyToAct) {
+              if (Math.abs(targetZ - gk.z) <= 1.35 && predictedY >= 1.32 && predictedY <= barY + 0.14) {
+                this._triggerGkDive(gk, 0, true);
+              } else if (Math.abs(targetZ - gk.z) > 0.52 && Math.max(vxToward, liveVxToward) > 6.2) {
+                this._triggerGkDive(gk, Math.sign(targetZ - gk.z), false);
+              }
             }
           }
         }
@@ -1208,9 +1227,17 @@ export class MatchSimulation {
         rate = PHYSICS.GK_DECEL * 1.8;
       } else if (gk.gkUseTarget) {
         const diff = gk.gkTargetZ - gk.z;
-        desiredVz = clamp(diff * 5.2, -PHYSICS.GK_SPEED, PHYSICS.GK_SPEED);
-        const speedingUp = Math.abs(desiredVz) > Math.abs(gk.vz) && (gk.vz === 0 || Math.sign(desiredVz) === Math.sign(gk.vz));
-        rate = speedingUp ? PHYSICS.GK_ACCEL : PHYSICS.GK_DECEL;
+        if (gk.isBot && gk._aiTrackingShot) {
+          const oppScale = gk.team === 'red' ? clamp(this.aiDifficulty, 0.95, 1.22) : 1.0;
+          const aiSpeed = PHYSICS.GK_SPEED * 1.26 * oppScale;
+          desiredVz = clamp(diff * 7.8, -aiSpeed, aiSpeed);
+          const speedingUp = Math.abs(desiredVz) > Math.abs(gk.vz) && (gk.vz === 0 || Math.sign(desiredVz) === Math.sign(gk.vz));
+          rate = speedingUp ? PHYSICS.GK_ACCEL * 1.4 : PHYSICS.GK_DECEL * 1.2;
+        } else {
+          desiredVz = clamp(diff * 5.2, -PHYSICS.GK_SPEED, PHYSICS.GK_SPEED);
+          const speedingUp = Math.abs(desiredVz) > Math.abs(gk.vz) && (gk.vz === 0 || Math.sign(desiredVz) === Math.sign(gk.vz));
+          rate = speedingUp ? PHYSICS.GK_ACCEL : PHYSICS.GK_DECEL;
+        }
       } else if (Math.abs(gk.gkInputDir) > 0.01) {
         desiredVz = gk.gkInputDir * PHYSICS.GK_SPEED;
         const speedingUp = Math.abs(desiredVz) > Math.abs(gk.vz) && (gk.vz === 0 || Math.sign(desiredVz) === Math.sign(gk.vz));
@@ -1625,23 +1652,38 @@ export class MatchSimulation {
   }
 
   _resolveBallGoalkeepers() {
+    const barY = this.pitch.goalHeight || 3.15;
+    const ballSpd = Math.hypot(this.ball.vx, this.ball.vz);
+    const absZFrac = Math.abs(this.ball.z) / Math.max(1, this.pitch.goalHalfW);
+    const yFrac = this.ball.y / barY;
+    // Extreme top-corner ("90" / top-bins) high-speed shots can slip past outstretched fingertips
+    const isTopCorner90 = absZFrac >= 0.79 && yFrac >= 0.72 && ballSpd >= 16.0;
+
     for (const gk of this.players) {
       if (gk.role !== 'gk') continue;
       if (gk.id === this.ball.kickImmunityId && this.ball.kickImmunityTimer > 0) continue;
-      // Generous aerial reach for vertical jump & lateral diving saves!
-      const reachH =
-        (gk.gkJumpTimer || 0) > 0
-          ? (PHYSICS.GK_JUMP_REACH_HEIGHT || 3.22)
-          : gk.gkDiveTimer > 0
-            ? (PHYSICS.GK_DIVE_REACH_HEIGHT || 2.95)
-            : PHYSICS.GK_REACH_HEIGHT;
+      const isJumping = (gk.gkJumpTimer || 0) > 0;
+      const isDiving = gk.gkDiveTimer > 0;
+      // Generous aerial reach for normal/central shots, calibrated fingertip envelope on extreme 90s
+      let reachH = isJumping
+        ? (PHYSICS.GK_JUMP_REACH_HEIGHT || 3.24)
+        : isDiving
+          ? (PHYSICS.GK_DIVE_REACH_HEIGHT || 3.04)
+          : PHYSICS.GK_REACH_HEIGHT;
+      if (isTopCorner90) {
+        if (isDiving) {
+          reachH = Math.min(reachH, 2.52);
+        } else if (isJumping && Math.abs(this.ball.z - gk.z) > 0.55) {
+          reachH = Math.min(reachH, 2.68);
+        }
+      }
       if (this.ball.y > reachH) continue;
       let dist;
       let dx;
       let dz;
       let minDist;
 
-      if (gk.gkDiveTimer > 0) {
+      if (isDiving) {
         const arc = evalGkArc(this.pitch, gk.team, gk.z, this.getTeamDefendSign(gk.team));
         let ax, az, bx, bz;
         if (gk.gkDiveDir === 0) {
@@ -1651,20 +1693,25 @@ export class MatchSimulation {
           bz = gk.z + arc.tz * 0.65;
         } else {
           const d = Math.sign(gk.gkDiveDir);
+          const diveReach = isTopCorner90 ? 0.8 : 1.28;
           ax = gk.x - arc.tx * d * 0.15;
           az = gk.z - arc.tz * d * 0.15;
-          bx = gk.x + arc.tx * d * 1.18;
-          bz = gk.z + arc.tz * d * 1.18;
+          bx = gk.x + arc.tx * d * diveReach;
+          bz = gk.z + arc.tz * d * diveReach;
         }
         dist = minDistToSegment(ax, az, bx, bz, this.ball.x, this.ball.z);
         dx = this.ball.x - gk.x;
         dz = this.ball.z - gk.z;
-        minDist = PHYSICS.BALL_RADIUS + gk.radius * 0.96;
+        minDist = PHYSICS.BALL_RADIUS + gk.radius * (isTopCorner90 ? 0.82 : 1.02);
       } else {
         dx = this.ball.x - gk.x;
         dz = this.ball.z - gk.z;
         dist = Math.hypot(dx, dz);
-        minDist = PHYSICS.BALL_RADIUS + gk.radius + ((gk.gkJumpTimer || 0) > 0 ? 0.24 : 0.08);
+        if (isJumping) {
+          minDist = PHYSICS.BALL_RADIUS + (isTopCorner90 ? gk.radius * 0.72 : gk.radius + 0.3);
+        } else {
+          minDist = PHYSICS.BALL_RADIUS + gk.radius + 0.16;
+        }
       }
 
       if (dist < minDist) {
@@ -1773,7 +1820,6 @@ export class MatchSimulation {
 
   _resolveBallWallsAndGoals() {
     const r = PHYSICS.BALL_RADIUS;
-    const isSokak = this.arena === 'sokak' && !this.realisticRules;
     const isHalisaha = this.arena === 'halisaha' && !this.realisticRules;
     const isOpenGoalLine = !isHalisaha && !this.realisticRules; // Sokak & Orman Normal Mode
     const inGoalMouthZ = Math.abs(this.ball.z) < this.pitch.goalHalfW - r * 0.25;
@@ -1811,15 +1857,16 @@ export class MatchSimulation {
           if (!this.isClientReplica) this._registerGoal(scoringTeam);
           return;
         }
+        if (this.ball.y <= barY + r * 0.72) {
+          // Crisp crossbar rebound
+          this.ball.x = crossingLeft ? -this.pitch.halfL + r : this.pitch.halfL - r;
+          this.ball.vx = -this.ball.vx * PHYSICS.POST_RESTITUTION;
+          this.ball.vy = Math.abs(this.ball.vy) * 0.35 + 1.5;
+          this.ball.curveActive = false;
+          this._emit('post', { x: this.ball.x, z: this.ball.z });
+          return;
+        }
         if (isHalisaha) {
-          if (this.ball.y <= barY + r * 0.85) {
-            this.ball.x = crossingLeft ? -this.pitch.halfL + r : this.pitch.halfL - r;
-            this.ball.vx = -this.ball.vx * PHYSICS.POST_RESTITUTION;
-            this.ball.vy = Math.abs(this.ball.vy) * 0.35 + 1.5;
-            this.ball.curveActive = false;
-            this._emit('post', { x: this.ball.x, z: this.ball.z });
-            return;
-          }
           // Enclosed Halısaha cage rebounds high shots cleanly back into play — zero out/corner!
           this.ball.x = crossingLeft ? -this.pitch.halfL + r : this.pitch.halfL - r;
           this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION * 0.55;
@@ -1827,14 +1874,10 @@ export class MatchSimulation {
           this._emit('bounce', { x: this.ball.x, z: this.ball.z });
           return;
         }
-        if (this.ball.y > barY + r * 0.65) {
-          handleGoalLineExit(crossingLeft);
-          return;
-        }
-      } else if (this.realisticRules) {
         handleGoalLineExit(crossingLeft);
         return;
-      } else if (isOpenGoalLine && this.ball.y > 1.65) {
+      } else if (this.realisticRules || isOpenGoalLine) {
+        // Entire opposite goal-line ends act as open goal-line exits on Realistic, Sokak & Orman!
         handleGoalLineExit(crossingLeft);
         return;
       }
@@ -1857,8 +1900,7 @@ export class MatchSimulation {
     }
 
     // 3. Normal Mode Sidelines (100% solid walls — never throw-ins!)
-    const inSokakRunoff = isSokak && Math.abs(this.ball.x) > this.pitch.halfL + r;
-    const sideBound = inSokakRunoff ? this.pitch.halfW + 1.85 : this.pitch.halfW;
+    const sideBound = this.pitch.halfW;
     if (this.ball.z < -sideBound + r) {
       this.ball.z = -sideBound + r;
       if (this.ball.vz < 0) {
@@ -1875,56 +1917,19 @@ export class MatchSimulation {
       }
     }
 
-    // 4. End walls / Goal-flank parked cars (solid low walls in Normal Mode)
-    if (!inGoalMouthZ) {
-      if (isSokak) {
-        const hitFlankCar = Math.abs(this.ball.z) >= this.pitch.goalHalfW + 0.1 && this.ball.y <= 1.55;
-        if (hitFlankCar) {
-          if (this.ball.x < -this.pitch.halfL + r && this.ball.x > -this.pitch.halfL - 1.2 && this.ball.vx < 0) {
-            this.ball.x = -this.pitch.halfL + r;
-            this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION;
-            this.ball.curveActive = false;
-            this._emit('bounce', { x: this.ball.x, z: this.ball.z });
-          } else if (this.ball.x > this.pitch.halfL - r && this.ball.x < this.pitch.halfL + 1.2 && this.ball.vx > 0) {
-            this.ball.x = this.pitch.halfL - r;
-            this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION;
-            this.ball.curveActive = false;
-            this._emit('bounce', { x: this.ball.x, z: this.ball.z });
-          }
-        }
-      } else {
-        if (this.ball.x < -this.pitch.halfL + r) {
-          this.ball.x = -this.pitch.halfL + r;
-          if (this.ball.vx < 0) {
-            this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION;
-            this.ball.curveActive = false;
-            this._emit('bounce', { x: this.ball.x, z: this.ball.z });
-          }
-        } else if (this.ball.x > this.pitch.halfL - r) {
-          this.ball.x = this.pitch.halfL - r;
-          if (this.ball.vx > 0) {
-            this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION;
-            this.ball.curveActive = false;
-            this._emit('bounce', { x: this.ball.x, z: this.ball.z });
-          }
-        }
-      }
-    }
-
-    // Outer street curb boundary behind both goals in Sokak
-    if (isSokak) {
-      const outerX = this.pitch.halfL + this._getSokakRunoff();
-      if (this.ball.x < -outerX + r) {
-        this.ball.x = -outerX + r;
+    // 4. Solid end walls ONLY on enclosed Halısaha (Sokak & Orman use full open goal-line exits above)
+    if (!inGoalMouthZ && isHalisaha) {
+      if (this.ball.x < -this.pitch.halfL + r) {
+        this.ball.x = -this.pitch.halfL + r;
         if (this.ball.vx < 0) {
-          this.ball.vx = -this.ball.vx * 0.55;
+          this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION;
           this.ball.curveActive = false;
           this._emit('bounce', { x: this.ball.x, z: this.ball.z });
         }
-      } else if (this.ball.x > outerX - r) {
-        this.ball.x = outerX - r;
+      } else if (this.ball.x > this.pitch.halfL - r) {
+        this.ball.x = this.pitch.halfL - r;
         if (this.ball.vx > 0) {
-          this.ball.vx = -this.ball.vx * 0.55;
+          this.ball.vx = -this.ball.vx * PHYSICS.WALL_RESTITUTION;
           this.ball.curveActive = false;
           this._emit('bounce', { x: this.ball.x, z: this.ball.z });
         }
@@ -1932,7 +1937,7 @@ export class MatchSimulation {
     }
 
     // Circular Pinball Corner Bumpers (exact radial normal reflection; disabled in Realistic Mode!)
-    if (!inSokakRunoff && !this.realisticRules) {
+    if (!this.realisticRules) {
       const bev = resolveCornerBevel(this.ball.x, this.ball.z, this.pitch, r);
       if (bev.hit) {
         this.ball.x = bev.x;
