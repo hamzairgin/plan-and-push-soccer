@@ -1,5 +1,5 @@
 // Bright 3D overhead renderer with 3 custom procedural arenas: Sokak, Halisaha, Orman (Three.js)
-import * as THREE from '../vendor/three.module.js?v=20261226_charv2';
+import * as THREE from '../vendor/three.module.js?v=20261226_planball_v2';
 import {
   ACTION_COLORS,
   DEFAULT_ARENA,
@@ -7,9 +7,9 @@ import {
   TEAM_COLORS,
   getMaxRangeForAction,
   sanitizeArenaId,
-} from './constants.js?v=20261226_charv2';
-import { buildArcLengthTable, clamp, evalGkArc, sample3DTrajectory } from './math.js?v=20261226_charv2';
-import { t } from './i18n.js?v=20261226_charv2';
+} from './constants.js?v=20261226_planball_v2';
+import { buildArcLengthTable, clamp, evalGkArc, sample3DTrajectory } from './math.js?v=20261226_planball_v2';
+import { t } from './i18n.js?v=20261226_planball_v2';
 import {
   DEFAULT_TEAM_KITS,
   TEAM_KITS,
@@ -17,7 +17,7 @@ import {
   buildToyCharacterMesh,
   pickGkKit,
   sanitizeKitId,
-} from './kits.js?v=20261226_charv2';
+} from './kits.js?v=20261226_planball_v2';
 
 function createSeededRng(seed) {
   let s = seed % 2147483647;
@@ -328,7 +328,7 @@ function createNetTexture() {
   return tex;
 }
 
-function createSoccerBallTexture() {
+function createFootballTexture() {
   const w = 512;
   const h = 256;
   const c = document.createElement('canvas');
@@ -338,7 +338,7 @@ function createSoccerBallTexture() {
   ctx.fillStyle = '#fcfdff';
   ctx.fillRect(0, 0, w, h);
 
-  // Playful bold pentagon-like spots for classic unmistakable soccer ball look
+  // Playful bold pentagon-like spots for classic unmistakable football look
   ctx.fillStyle = '#1b2434';
   const spots = [
     [0.12, 0.25], [0.38, 0.25], [0.64, 0.25], [0.89, 0.25],
@@ -431,7 +431,7 @@ export class GameRenderer {
     this.currentArena = DEFAULT_ARENA;
     this.shadowTex = createToyShadowTexture();
     this.netTex = createNetTexture();
-    this.ballTex = createSoccerBallTexture();
+    this.ballTex = createFootballTexture();
     this.wireTex = createWireFenceTexture();
     this.ftsDashTex = createDashTexture();
 

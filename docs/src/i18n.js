@@ -271,7 +271,7 @@ export const TRANSLATIONS = {
   en: {
     // Auth & Login
     auth_loading: 'Checking session…',
-    auth_badge: '3D SIMULTANEOUS ARCADE SOCCER',
+    auth_badge: '3D SIMULTANEOUS ARCADE FOOTBALL',
     auth_invite_generic: '🔗 Sign in to join the room invite',
     auth_invite_code: '🔗 Sign in to join room "{code}"',
     auth_google_btn: 'Sign in with Google',

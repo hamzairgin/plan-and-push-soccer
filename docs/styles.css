@@ -145,6 +145,48 @@ html, body {
   box-shadow: 0 3px 0 #d4a600;
   margin-bottom: 8px;
 }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.brand-logo-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+  max-width: 100%;
+  margin: 2px auto 14px;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 3px solid #ffffff;
+  background: #f0f5fa;
+  box-shadow: 0 6px 18px rgba(15, 45, 80, 0.14);
+}
+.auth-logo-wrap {
+  margin: 2px auto 12px;
+}
+.menu-logo-wrap {
+  margin: 2px auto 12px;
+}
+.brand-logo-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 390px;
+  max-height: 112px;
+  object-fit: contain;
+}
+.auth-logo-wrap .brand-logo-img {
+  max-width: 340px;
+  max-height: 98px;
+}
 
 .game-title {
   margin: 0 0 18px 0;
@@ -1704,6 +1746,18 @@ html, body {
     padding: 12px 18px;
   }
   .auth-title { font-size: 26px; margin-bottom: 8px; }
+  .brand-logo-wrap,
+  .auth-logo-wrap,
+  .menu-logo-wrap {
+    border-radius: 12px;
+    border-width: 2px;
+    margin: 2px auto 6px;
+  }
+  .brand-logo-img,
+  .auth-logo-wrap .brand-logo-img {
+    max-width: 220px;
+    max-height: 62px;
+  }
   .auth-buttons { margin: 8px 0; gap: 7px; }
   .google-btn, .guest-btn { padding: 9px 14px; font-size: 14px; }
   .auth-note { font-size: 10.5px; padding: 6px 10px; }
@@ -2796,13 +2850,48 @@ html, body {
 
 /* Compact Mobile Landscape Tweaks */
 @media (max-height: 520px) {
-  .menu-clean-card { padding: 12px 16px 10px; }
-  .menu-primary-row { margin: 8px 0 7px; gap: 8px; }
-  .menu-mode-card { padding: 10px 10px; }
-  .btn-title-text { font-size: 15px; }
-  .menu-secondary-btn { padding: 8px 12px; }
-  .menu-bottom-row { margin-top: 7px; }
-  .settings-open-btn { font-size: 12px; padding: 5px 14px; }
+  .menu-clean-card {
+    width: min(680px, 95vw);
+    padding: 9px 14px 8px;
+    overflow: visible;
+  }
+  .menu-clean-card .menu-account-bar {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 8px;
+    margin-bottom: 5px;
+  }
+  .menu-clean-card .title-badge {
+    font-size: 9px;
+    padding: 2px 10px;
+    margin-bottom: 3px;
+  }
+  .menu-logo-wrap {
+    margin: 2px auto 6px;
+  }
+  .menu-logo-wrap .brand-logo-img {
+    max-width: 196px;
+    max-height: 56px;
+  }
+  .menu-primary-row { margin: 5px 0 6px; gap: 8px; }
+  .menu-mode-card {
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 12px;
+    text-align: left;
+  }
+  .menu-mode-card .btn-icon { font-size: 20px; }
+  .btn-title-text { font-size: 14px; }
+  .menu-mode-card .btn-sub,
+  .menu-secondary-btn .btn-sub { font-size: 10.5px; }
+  .menu-secondary-btn { padding: 7px 14px; }
+  .menu-bottom-row { margin-top: 6px; }
+  .settings-open-btn { font-size: 12px; padding: 4px 14px; }
 
   .tourn-setup-card { padding: 12px 16px; gap: 8px; }
   .tourn-kit-swatch { width: 22px; height: 22px; }

@@ -1,4 +1,4 @@
-// Shared game constants for Plan & Push Soccer
+// Shared game constants for PlanBall
 
 export const PITCH_CONFIGS = {
   2: {

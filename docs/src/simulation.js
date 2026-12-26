@@ -1,4 +1,4 @@
-// Deterministic simultaneous turn-based soccer simulation + intelligent AI bots
+// Deterministic simultaneous turn-based football simulation + intelligent AI bots
 import {
   BOT_NAMES,
   PHYSICS,
@@ -8,7 +8,7 @@ import {
   getPitchConfig,
   isInOpponentPenaltyBox,
   sanitizeArenaId,
-} from './constants.js?v=20261226_charv2';
+} from './constants.js?v=20261226_planball_v2';
 import {
   buildArcLengthTable,
   buildPlanFromAim,
@@ -23,13 +23,13 @@ import {
   minDistToSegment,
   resolveCornerBevel,
   round2,
-} from './math.js?v=20261226_charv2';
+} from './math.js?v=20261226_planball_v2';
 import {
   DEFAULT_TEAM_KITS,
   generateBotAppearance,
   sanitizeAppearance,
   sanitizeKitId,
-} from './kits.js?v=20261226_charv2';
+} from './kits.js?v=20261226_planball_v2';
 
 function getFormations(teamSize, pitch) {
   const halfL = pitch.halfL;
@@ -666,7 +666,7 @@ export class MatchSimulation {
       if (this.ball.kickImmunityTimer === 0) this.ball.kickImmunityId = null;
     }
 
-    // Advance 90-minute soccer clock (180 real seconds = 90') during active play
+    // Advance 90-minute football clock (180 real seconds = 90') during active play
     if (this.phase === 'plan' || this.phase === 'push') {
       if (!this.isGoldenGoal) {
         this.matchClockSec = Math.min(TIMINGS.MATCH_REAL_DURATION, this.matchClockSec + dt);

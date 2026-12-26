@@ -1,7 +1,7 @@
 // Main application controller wiring menus, Training Mode, Dual-Channel PeerJS 60 FPS Multiplayer,
 // interactive Ball Strike Point widget, Graphics toggle (High/Low), and FPS & Ping telemetry.
-import * as THREE from '../vendor/three.module.js?v=20261226_charv2';
-import { ARENAS, DEFAULT_ARENA, PHYSICS, PITCH_CONFIGS, canUseFirstTimeShot, sanitizeArenaId } from './constants.js?v=20261226_charv2';
+import * as THREE from '../vendor/three.module.js?v=20261226_planball_v2';
+import { ARENAS, DEFAULT_ARENA, PHYSICS, PITCH_CONFIGS, canUseFirstTimeShot, sanitizeArenaId } from './constants.js?v=20261226_planball_v2';
 import {
   BOOT_COLORS,
   DEFAULT_APPEARANCE,
@@ -17,14 +17,14 @@ import {
   pickContrastingKit,
   sanitizeAppearance,
   sanitizeKitId,
-} from './kits.js?v=20261226_charv2';
-import { MatchSimulation } from './simulation.js?v=20261226_charv2';
-import { GameRenderer } from './renderer.js?v=20261226_charv2';
-import { InputController } from './input.js?v=20261226_charv2';
-import { ArcadeAudio } from './audio.js?v=20261226_charv2';
-import { PeerMultiplayer } from './network.js?v=20261226_charv2';
-import { buildPlanFromAim } from './math.js?v=20261226_charv2';
-import { getLang, setLang, t, applyDomTranslations } from './i18n.js?v=20261226_charv2';
+} from './kits.js?v=20261226_planball_v2';
+import { MatchSimulation } from './simulation.js?v=20261226_planball_v2';
+import { GameRenderer } from './renderer.js?v=20261226_planball_v2';
+import { InputController } from './input.js?v=20261226_planball_v2';
+import { ArcadeAudio } from './audio.js?v=20261226_planball_v2';
+import { PeerMultiplayer } from './network.js?v=20261226_planball_v2';
+import { buildPlanFromAim } from './math.js?v=20261226_planball_v2';
+import { getLang, setLang, t, applyDomTranslations } from './i18n.js?v=20261226_planball_v2';
 import {
   ROUND_KEYS,
   createTournament,
@@ -32,7 +32,7 @@ import {
   getPlayerCurrentMatch,
   getTeamById,
   recordPlayerMatchAndAdvance,
-} from './tournament.js?v=20261226_charv2';
+} from './tournament.js?v=20261226_planball_v2';
 import {
   subscribeAuthState,
   signInWithGoogle,
@@ -47,8 +47,8 @@ import {
   fetchLeaderboard,
   resetAllLeaderboardStats,
   refreshUserProfile,
-} from '../firebase-auth.js?v=20261226_charv2';
-import { validateUsername } from '../profanity-filter.js?v=20261226_charv2';
+} from '../firebase-auth.js?v=20261226_planball_v2';
+import { validateUsername } from '../profanity-filter.js?v=20261226_planball_v2';
 
 const $ = (id) => document.getElementById(id);
 

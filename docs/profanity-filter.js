@@ -79,7 +79,7 @@ export function normalizeForProfanity(str) {
 }
 
 // Short roots checked strictly on token/word boundaries to prevent false positives
-// on normal Turkish words and soccer names (e.g., 'amel' / 'top' / 'mal' / 'it' are NOT blocked).
+// on normal Turkish words and football names (e.g., 'amel' / 'top' / 'mal' / 'it' are NOT blocked).
 const RAW_EXACT_BANNED = [
   'am', 'amk', 'aq', 'amq', 'mk', 'sg', 'oc', 'pic', 'got', 'bok', 'sik',
   'skm', 'sktr', 'aqm', 'ibn', 'pst',

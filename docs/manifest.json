@@ -1,9 +1,16 @@
 {
-  "name": "Plan & Push Soccer",
-  "short_name": "Plan & Push",
+  "name": "PlanBall",
+  "short_name": "PlanBall",
   "start_url": "./",
   "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#0d1b2a",
-  "theme_color": "#0d1b2a"
+  "theme_color": "#0d1b2a",
+  "icons": [
+    {
+      "src": "assets/favicon.png",
+      "sizes": "128x128",
+      "type": "image/png"
+    }
+  ]
 }
