@@ -9,28 +9,29 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Plan &amp; Push Soccer" />
   <meta name="theme-color" content="#0d1b2a" />
-  <link rel="manifest" href="manifest.json?v=20261226_v5" />
+  <link rel="manifest" href="manifest.json?v=20261226_v6" />
   <title>Plan &amp; Push Soccer 3D</title>
-  <link rel="stylesheet" href="styles.css?v=20261226_v5" />
+  <link rel="stylesheet" href="styles.css?v=20261226_v6" />
 </head>
 <body>
   <canvas id="game-canvas"></canvas>
+  <div id="bg-arena-fade" class="bg-arena-fade" aria-hidden="true"></div>
   <div id="label-layer"></div>
 
   <!-- ========== AUTH LOADING OVERLAY ========== -->
   <div id="auth-loading-screen" class="overlay">
     <div class="auth-loading-card glass-panel">
       <div class="auth-spinner" aria-hidden="true"></div>
-      <div class="auth-loading-text">Oturum kontrol ediliyor…</div>
+      <div class="auth-loading-text" data-i18n="auth_loading">Oturum kontrol ediliyor…</div>
     </div>
   </div>
 
   <!-- ========== LOGIN OVERLAY ========== -->
   <div id="login-screen" class="overlay hidden">
     <div class="login-card glass-panel">
-      <div class="title-badge">3D SIMULTANEOUS ARCADE SOCCER</div>
+      <div class="title-badge" data-i18n="auth_badge">3D EŞ ZAMANLI ARCADE FUTBOL</div>
       <h1 class="game-title auth-title">PLAN <span class="amp">&amp;</span> PUSH<span class="sub-word">SOCCER</span></h1>
-      <div id="login-invite-banner" class="invite-pill hidden">🔗 Oda davetine katılmak için giriş yapın</div>
+      <div id="login-invite-banner" class="invite-pill hidden" data-i18n="auth_invite_generic">🔗 Oda davetine katılmak için giriş yapın</div>
 
       <div class="auth-buttons">
         <button id="btn-google-login" class="google-btn" type="button">
@@ -40,16 +41,16 @@
             <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/>
             <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
           </svg>
-          <span>Google ile Giriş Yap</span>
+          <span data-i18n="auth_google_btn">Google ile Giriş Yap</span>
         </button>
 
-        <button id="btn-guest-login" class="sec-btn guest-btn" type="button">
+        <button id="btn-guest-login" class="sec-btn guest-btn" type="button" data-i18n="auth_guest_btn">
           👤 Misafir Olarak Devam Et
         </button>
       </div>
 
-      <div class="auth-note">
-        Karakter özelleştirme ve kalıcı gol/asist istatistikleri için Google hesabı gerekir.
+      <div class="auth-note" data-i18n="auth_note">
+        Karakter özelleştirme, kalıcı gol/asist ve kupa istatistikleri için Google hesabı gerekir.
       </div>
       <div id="login-error" class="error-toast hidden"></div>
     </div>
@@ -58,9 +59,9 @@
   <!-- ========== FIRST-TIME USERNAME SETUP MODAL ========== -->
   <div id="username-screen" class="overlay hidden">
     <div class="username-card glass-panel">
-      <div class="title-badge">YENİ OYUNCU</div>
-      <h2 class="modal-title" style="margin-bottom:6px;">Kullanıcı Adını Seç</h2>
-      <p class="username-sub">Sahada ve sıralamada görünecek benzersiz adını belirle.</p>
+      <div class="title-badge" data-i18n="username_badge">YENİ OYUNCU</div>
+      <h2 class="modal-title" style="margin-bottom:6px;" data-i18n="username_title">Kullanıcı Adını Seç</h2>
+      <p class="username-sub" data-i18n="username_sub">Sahada ve sıralamada görünecek benzersiz adını belirle.</p>
 
       <form id="username-form" autocomplete="off">
         <div class="username-input-row">
@@ -70,80 +71,200 @@
             minlength="3"
             maxlength="16"
             placeholder="örn. Golcu_10"
+            data-i18n-placeholder="username_placeholder"
             spellcheck="false"
             autocapitalize="none"
             required
           />
           <span id="username-char-count" class="username-counter">0/16</span>
         </div>
-        <div class="username-hint">3–16 karakter • Türkçe/Latin harf, rakam ve alt çizgi (_)</div>
+        <div class="username-hint" data-i18n="username_hint">3–16 karakter • Türkçe/Latin harf, rakam ve alt çizgi (_)</div>
         <div id="username-error" class="error-toast hidden"></div>
         <div class="modal-actions">
-          <button id="btn-username-signout" class="sec-btn" type="button">Çıkış Yap</button>
-          <button id="btn-username-submit" class="cta-btn btn-emerald small-cta" type="submit">Kaydet ve Devam Et</button>
+          <button id="btn-username-signout" class="sec-btn" type="button" data-i18n="btn_logout">Çıkış Yap</button>
+          <button id="btn-username-submit" class="cta-btn btn-emerald small-cta" type="submit" data-i18n="username_submit">Kaydet ve Devam Et</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- ========== MAIN MENU OVERLAY ========== -->
+  <!-- ========== CLEAN REDESIGNED MAIN MENU ========== -->
   <div id="menu-screen" class="overlay hidden">
-    <div class="menu-card glass-panel">
+    <div class="menu-card glass-panel menu-clean-card">
       <div class="account-bar menu-account-bar">
         <div class="account-info">
           <span id="menu-account-name" class="account-name">—</span>
           <span id="menu-account-badge" class="account-badge guest">Misafir</span>
-          <span id="menu-stats-pill" class="stats-pill">⚽ G: 0 • 🎯 A: 0</span>
+          <span id="menu-stats-pill" class="stats-pill">⚽ G: 0 • 🎯 A: 0 • 🏆 0</span>
         </div>
         <div class="account-actions">
-          <button id="btn-menu-leaderboard" class="lb-btn" type="button">🏆 Sıralama</button>
-          <button id="btn-menu-character" class="char-btn" type="button">👕 Karakterim</button>
-          <button id="btn-menu-upgrade-google" class="upgrade-google-btn hidden" type="button">Google ile Giriş Yap</button>
-          <button id="btn-menu-logout" class="logout-btn" type="button">Çıkış Yap</button>
+          <button id="btn-menu-leaderboard" class="lb-btn" type="button" data-i18n="btn_leaderboard">🏆 Sıralama</button>
+          <button id="btn-menu-character" class="char-btn" type="button" data-i18n="btn_character">👕 Karakterim</button>
+          <button id="btn-menu-upgrade-google" class="upgrade-google-btn hidden" type="button" data-i18n="btn_upgrade_google">Google ile Giriş Yap</button>
+          <button id="btn-menu-logout" class="logout-btn" type="button" data-i18n="btn_logout">Çıkış Yap</button>
         </div>
       </div>
 
-      <div class="title-badge">3D SIMULTANEOUS ARCADE SOCCER</div>
+      <div class="title-badge" data-i18n="auth_badge">3D EŞ ZAMANLI ARCADE FUTBOL</div>
       <h1 class="game-title">PLAN <span class="amp">&amp;</span> PUSH<span class="sub-word">SOCCER</span></h1>
 
-      <div class="menu-section">
-        <div class="section-label">MATCH SIZE</div>
-        <div class="size-pills" id="menu-size-pills">
-          <button class="pill-btn" data-size="2">2v2</button>
-          <button class="pill-btn active" data-size="3">3v3</button>
-          <button class="pill-btn" data-size="4">4v4</button>
-          <button class="pill-btn" data-size="5">5v5</button>
-        </div>
-        <div id="menu-size-desc" class="size-desc">1 GK + 2 Outfield • 1.25x Medium Pitch</div>
-      </div>
-
-      <div class="menu-section">
-        <div class="section-label">SAHA SEÇİMİ</div>
-        <div class="arena-pills" id="menu-arena-pills">
-          <button class="pill-btn arena-btn active" data-arena="sokak">🚗 Sokak</button>
-          <button class="pill-btn arena-btn" data-arena="halisaha">🏟️ Halısaha</button>
-          <button class="pill-btn arena-btn" data-arena="orman">🌲 Orman</button>
-        </div>
-        <div id="menu-arena-desc" class="size-desc">Asfalt sokak • Taş direkler • Park etmiş arabalar</div>
-      </div>
-
-      <div class="mode-buttons">
-        <button id="btn-open-training" class="cta-btn btn-emerald">
-          <span class="btn-icon">⚽</span> Training
-          <span class="btn-sub">Play vs. Bots</span>
+      <div class="menu-primary-row">
+        <button id="btn-open-online" class="cta-btn btn-blue menu-mode-card" type="button">
+          <span class="btn-icon">⚽</span>
+          <span class="btn-title-text" data-i18n="menu_normal_title">Normal Mod</span>
+          <span class="btn-sub" data-i18n="menu_normal_sub">Çevrimiçi Oda Kur / Katıl</span>
         </button>
-        <button id="btn-open-online" class="cta-btn btn-blue">
-          <span class="btn-icon">🌐</span> Online Multiplayer
-          <span class="btn-sub">P2P WebRTC • No Server</span>
+        <button id="btn-open-tournament" class="cta-btn btn-gold menu-mode-card" type="button">
+          <span class="btn-icon">🏆</span>
+          <span class="btn-title-text" data-i18n="menu_tournament_title">Turnuva Modu</span>
+          <span class="btn-sub" data-i18n="menu_tournament_sub">16 Takımlı Eleme Turnuvası</span>
         </button>
       </div>
 
-      <div class="controls-strip">
-        <span><b>Outfield:</b> Drag straight aim • <b>Strike Point</b> sets curl &amp; loft • <b>1/2/3</b> Shoot/Pass/Dribble</span>
-        <span><b>GK (Live!):</b> W/S, A/D, ←/→ or Drag slide • <b>Space / R-Click</b> dive</span>
+      <button id="btn-open-training" class="cta-btn btn-emerald menu-secondary-btn" type="button">
+        <span class="btn-icon">🎯</span>
+        <span class="btn-sec-wrap">
+          <span class="btn-title-text" data-i18n="menu_training_title">Antrenman</span>
+          <span class="btn-sub" data-i18n="menu_training_sub">Botlara Karşı Hızlı Maç</span>
+        </span>
+      </button>
+
+      <div class="menu-bottom-row">
+        <button id="btn-open-settings" class="settings-open-btn" type="button" data-i18n="menu_settings_btn">⚙️ Ayarlar</button>
       </div>
-      <div class="menu-gfx-row">
-        <button id="btn-menu-gfx" class="gfx-pill-btn">⚡ Grafik: YÜKSEK</button>
+    </div>
+  </div>
+
+  <!-- ========== SETTINGS MODAL (TR/EN + AUDIO VOLUME) ========== -->
+  <div id="settings-modal" class="overlay hidden">
+    <div class="modal-card glass-panel settings-modal-card">
+      <div class="char-modal-header">
+        <h2 class="modal-title" style="margin:0;" data-i18n="settings_title">⚙️ Ayarlar</h2>
+        <button id="btn-settings-close" class="icon-btn small-close" type="button" data-i18n-aria="btn_close" aria-label="Kapat">✕</button>
+      </div>
+
+      <div class="settings-section">
+        <div class="section-label" data-i18n="settings_lang_label">DİL / LANGUAGE</div>
+        <div class="lang-toggle-row">
+          <button id="btn-lang-tr" class="pill-btn lang-btn active" type="button">🇹🇷 Türkçe</button>
+          <button id="btn-lang-en" class="pill-btn lang-btn" type="button">🇬🇧 English</button>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <div class="section-label" data-i18n="settings_volume_label">SES SEVİYESİ</div>
+        <div class="volume-row">
+          <button id="btn-settings-mute" class="sec-btn vol-mute-btn" type="button">🔊</button>
+          <input id="settings-volume-slider" class="volume-slider" type="range" min="0" max="100" value="80" />
+          <span id="settings-volume-val" class="volume-val">80%</span>
+        </div>
+      </div>
+
+      <div class="modal-actions center-actions">
+        <button id="btn-settings-done" class="cta-btn btn-emerald small-cta" type="button" data-i18n="settings_close">Kapat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== TOURNAMENT SETUP SCREEN ========== -->
+  <div id="tournament-setup-screen" class="overlay hidden">
+    <div class="modal-card glass-panel tourn-setup-card">
+      <h2 class="modal-title" data-i18n="tourn_setup_title">🏆 Turnuva Modu</h2>
+
+      <div class="tourn-top-grid">
+        <div class="input-group">
+          <label for="tourn-team-name" data-i18n="tourn_team_name_label">TAKIM ADIN</label>
+          <input id="tourn-team-name" type="text" maxlength="18" placeholder="örn. FC Yıldız" data-i18n-placeholder="tourn_team_name_placeholder" />
+        </div>
+        <div class="menu-section" style="margin:0;">
+          <div class="section-label" data-i18n="tourn_play_mode_label">OYUN MODU</div>
+          <div class="toggle-group" id="tourn-play-mode">
+            <button class="toggle-btn active" type="button" data-tmode="solo" data-i18n="tourn_mode_solo">🤖 Tek Kişilik</button>
+            <button class="toggle-btn" type="button" data-tmode="coop" data-i18n="tourn_mode_coop">👥 Co-op Oda</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="tourn-row-grid">
+        <div class="menu-section" style="margin:0;">
+          <div class="section-label" data-i18n="label_match_size">MAÇ BOYUTU</div>
+          <div class="size-pills compact" id="tourn-size-pills">
+            <button class="pill-btn" type="button" data-size="2">2v2</button>
+            <button class="pill-btn active" type="button" data-size="3">3v3</button>
+            <button class="pill-btn" type="button" data-size="4">4v4</button>
+            <button class="pill-btn" type="button" data-size="5">5v5</button>
+          </div>
+        </div>
+        <div class="menu-section" style="margin:0;">
+          <div class="section-label" data-i18n="label_arena">SAHA SEÇİMİ</div>
+          <div class="arena-pills compact" id="tourn-arena-pills">
+            <button class="pill-btn arena-btn" type="button" data-arena="sokak" data-i18n="arena_sokak">🚗 Sokak</button>
+            <button class="pill-btn arena-btn" type="button" data-arena="halisaha" data-i18n="arena_halisaha">🏟️ Halısaha</button>
+            <button class="pill-btn arena-btn" type="button" data-arena="orman" data-i18n="arena_orman">🌲 Orman</button>
+            <button class="pill-btn arena-btn active" type="button" data-arena="random" data-i18n="arena_random">🎲 Karışık</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="menu-section" style="margin:0;">
+        <div class="section-label" data-i18n="tourn_kit_label">TAKIM FORMASI</div>
+        <div id="tourn-kit-pills" class="tourn-kit-grid"></div>
+      </div>
+
+      <div id="tourn-coop-join-box" class="tourn-coop-join hidden">
+        <div class="section-label" style="margin-bottom:4px;" data-i18n="tourn_coop_join_label">CO-OP ODASINA KATIL</div>
+        <div class="join-inline">
+          <input id="tourn-join-code-input" type="text" maxlength="4" placeholder="ABCD" />
+          <button id="btn-tourn-join-code" class="sec-btn accent-btn" type="button" data-i18n="btn_join">Katıl</button>
+        </div>
+      </div>
+
+      <div class="tip-box" style="margin:0;" data-i18n="tourn_ai_note">
+        Beraberlik yok: 90’ sonunda eşitlik varsa Altın Gol uzatması oynanır!
+      </div>
+
+      <div id="tourn-error" class="error-toast hidden"></div>
+
+      <div class="modal-actions">
+        <button id="btn-tourn-setup-back" class="sec-btn" type="button" data-i18n="btn_back">Geri</button>
+        <button id="btn-tourn-setup-start" class="cta-btn btn-gold small-cta" type="button" data-i18n="tourn_start_solo">🏆 Turnuvaya Başla</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== 16-TEAM SYMMETRIC KNOCKOUT BRACKET ("SON 16") ========== -->
+  <div id="tournament-bracket-screen" class="overlay hidden">
+    <div id="tourn-bracket-card" class="bracket-shell">
+      <div class="bracket-top-ribbon" aria-hidden="true"></div>
+
+      <div class="bracket-header">
+        <div class="bracket-head-left">
+          <span id="tourn-meta-pill" class="bracket-meta-pill">—</span>
+        </div>
+        <div class="bracket-head-center">
+          <h2 id="tourn-round-title" class="bracket-title">SON 16</h2>
+          <div class="bracket-subtitle" data-i18n="tourn_trophy_sub">16 TAKIM • ELEME</div>
+        </div>
+        <div class="bracket-head-right">
+          <button id="btn-tourn-home" class="sec-btn home-icon-btn bracket-home-btn" type="button" data-i18n-title="btn_home_title" data-i18n-aria="btn_home_title" title="Ana Menü" aria-label="Ana Menü">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 10.5L12 3l9 7.5"></path>
+              <path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="tourn-banner-summary" class="bracket-summary-banner hidden"></div>
+
+      <div id="tourn-bracket-scroll" class="bracket-scroll">
+        <div id="tourn-bracket-board" class="bracket-board"></div>
+      </div>
+
+      <div class="bracket-footer">
+        <button id="btn-tourn-new" class="sec-btn hidden" type="button" data-i18n="tourn_new_tournament">Yeni Turnuva</button>
+        <button id="btn-tourn-next-match" class="cta-btn btn-gold small-cta" type="button" data-i18n="tourn_next_match">Sonraki Maç →</button>
+        <div id="tourn-waiting-host" class="waiting-badge bracket-wait hidden" data-i18n="tourn_waiting_host">Kurucunun sonraki maçı başlatması bekleniyor…</div>
       </div>
     </div>
   </div>
@@ -151,9 +272,9 @@
   <!-- ========== TRAINING SETUP OVERLAY ========== -->
   <div id="training-screen" class="overlay hidden">
     <div class="modal-card glass-panel">
-      <h2 class="modal-title">⚽ Training Mode</h2>
+      <h2 class="modal-title" data-i18n="train_title">⚽ Antrenman Modu</h2>
       <div class="menu-section">
-        <div class="section-label">MATCH SIZE</div>
+        <div class="section-label" data-i18n="label_match_size">MAÇ BOYUTU</div>
         <div class="size-pills" id="train-size-pills">
           <button class="pill-btn" data-size="2">2v2</button>
           <button class="pill-btn active" data-size="3">3v3</button>
@@ -163,63 +284,63 @@
       </div>
 
       <div class="menu-section">
-        <div class="section-label">SAHA SEÇİMİ</div>
+        <div class="section-label" data-i18n="label_arena">SAHA SEÇİMİ</div>
         <div class="arena-pills" id="train-arena-pills">
-          <button class="pill-btn arena-btn active" data-arena="sokak">🚗 Sokak</button>
-          <button class="pill-btn arena-btn" data-arena="halisaha">🏟️ Halısaha</button>
-          <button class="pill-btn arena-btn" data-arena="orman">🌲 Orman</button>
+          <button class="pill-btn arena-btn active" data-arena="sokak" data-i18n="arena_sokak">🚗 Sokak</button>
+          <button class="pill-btn arena-btn" data-arena="halisaha" data-i18n="arena_halisaha">🏟️ Halısaha</button>
+          <button class="pill-btn arena-btn" data-arena="orman" data-i18n="arena_orman">🌲 Orman</button>
         </div>
       </div>
 
       <div class="row-two">
         <div class="menu-section">
-          <div class="section-label">YOUR TEAM</div>
+          <div class="section-label" data-i18n="label_your_team">TAKIMIN</div>
           <div class="toggle-group" id="train-team-toggle">
-            <button class="toggle-btn blue active" data-team="blue">Blue</button>
-            <button class="toggle-btn red" data-team="red">Red</button>
+            <button class="toggle-btn blue active" data-team="blue" data-i18n="label_team_blue">Mavi</button>
+            <button class="toggle-btn red" data-team="red" data-i18n="label_team_red">Kırmızı</button>
           </div>
         </div>
         <div class="menu-section">
-          <div class="section-label">YOUR ROLE</div>
+          <div class="section-label" data-i18n="label_your_role">ROLÜN</div>
           <div class="toggle-group" id="train-role-toggle">
-            <button class="toggle-btn active" data-role="outfield">Outfield</button>
-            <button class="toggle-btn" data-role="gk">Goalkeeper</button>
+            <button class="toggle-btn active" data-role="outfield" data-i18n="label_role_outfield">Saha Oyuncusu</button>
+            <button class="toggle-btn" data-role="gk" data-i18n="label_role_gk">Kaleci</button>
           </div>
         </div>
       </div>
 
-      <div class="tip-box">
-        AI teammates show their planned arrows during <b>PLAN!</b> Goalkeepers slide live along the foosball rail during both <b>PLAN!</b> and <b>PUSH!</b>
+      <div class="tip-box" data-i18n-html="train_tip">
+        Takım arkadaşı botlar <b>PLAN!</b> fazında oklarını gösterir. Kaleciler hem <b>PLAN!</b> hem <b>PUSH!</b> fazında gerçek zamanlı hareket eder.
       </div>
 
       <div class="modal-actions">
-        <button id="btn-train-back" class="sec-btn">Back</button>
-        <button id="btn-train-start" class="cta-btn btn-orange small-cta">Kick Off!</button>
+        <button id="btn-train-back" class="sec-btn" data-i18n="btn_back">Geri</button>
+        <button id="btn-train-start" class="cta-btn btn-orange small-cta" data-i18n="btn_kickoff">Maça Başla!</button>
       </div>
     </div>
   </div>
 
-  <!-- ========== ONLINE HUB OVERLAY (PEERJS P2P) ========== -->
+  <!-- ========== ONLINE HUB OVERLAY (NORMAL MODE) ========== -->
   <div id="online-screen" class="overlay hidden">
     <div class="modal-card glass-panel wide-card">
-      <h2 class="modal-title">🌐 Online Multiplayer <span class="vis-badge host">PEERJS P2P</span></h2>
+      <h2 class="modal-title"><span data-i18n="online_title">🌐 Normal Mod</span> <span class="vis-badge host">PEERJS P2P</span></h2>
 
       <div class="online-top-row">
         <div class="input-group">
-          <label for="player-name-input">NICKNAME</label>
-          <input id="player-name-input" type="text" maxlength="16" value="Striker" placeholder="Adın" />
+          <label for="player-name-input" data-i18n="online_nick_label">OYUNCU ADI</label>
+          <input id="player-name-input" type="text" maxlength="16" value="Striker" data-i18n-placeholder="online_nick_placeholder" placeholder="Adın" />
         </div>
         <div class="input-group">
-          <label for="room-code-input">JOIN BY ROOM CODE</label>
+          <label for="room-code-input" data-i18n="online_join_label">ODA KODUYLA KATIL</label>
           <div class="join-inline">
             <input id="room-code-input" type="text" maxlength="4" placeholder="ABCD" />
-            <button id="btn-join-code" class="sec-btn accent-btn">Join</button>
+            <button id="btn-join-code" class="sec-btn accent-btn" data-i18n="btn_join">Katıl</button>
           </div>
         </div>
       </div>
 
       <div class="menu-section p2p-host-card">
-        <div class="section-label">HOST A NEW ROOM (YOUR BROWSER RUNS THE MATCH)</div>
+        <div class="section-label" data-i18n="online_host_label">YENİ ODA KUR (TARAYICIN SUNUCU OLUR)</div>
         <div class="online-create-row">
           <div class="size-pills" id="online-size-pills">
             <button class="pill-btn" data-size="2">2v2</button>
@@ -227,46 +348,46 @@
             <button class="pill-btn" data-size="4">4v4</button>
             <button class="pill-btn" data-size="5">5v5</button>
           </div>
-          <button id="btn-create-room" class="cta-btn btn-emerald tiny-cta">+ Create Room (Host)</button>
+          <button id="btn-create-room" class="cta-btn btn-emerald tiny-cta" data-i18n="online_create_btn">+ Oda Kur (Kurucu)</button>
         </div>
         <div class="online-arena-row">
-          <span class="section-label" style="margin:0;">SAHA:</span>
+          <span class="section-label" style="margin:0;" data-i18n="label_arena_short">SAHA:</span>
           <div class="arena-pills compact" id="online-arena-pills">
-            <button class="pill-btn arena-btn active" data-arena="sokak">🚗 Sokak</button>
-            <button class="pill-btn arena-btn" data-arena="halisaha">🏟️ Halısaha</button>
-            <button class="pill-btn arena-btn" data-arena="orman">🌲 Orman</button>
+            <button class="pill-btn arena-btn active" data-arena="sokak" data-i18n="arena_sokak">🚗 Sokak</button>
+            <button class="pill-btn arena-btn" data-arena="halisaha" data-i18n="arena_halisaha">🏟️ Halısaha</button>
+            <button class="pill-btn arena-btn" data-arena="orman" data-i18n="arena_orman">🌲 Orman</button>
           </div>
         </div>
       </div>
 
-      <div class="tip-box" style="margin-bottom:8px;">
-        Direct browser-to-browser <b>WebRTC (PeerJS)</b> — zero backend servers needed! Click <b>Copy Invite Link</b> in the lobby to send friends a one-click join link.
+      <div class="tip-box" style="margin-bottom:8px;" data-i18n-html="online_tip">
+        Doğrudan tarayıcılar arası <b>WebRTC (PeerJS)</b> bağlantısı — lobideki <b>Davet Linki Kopyala</b> ile arkadaşlarını tek tıkla çağır.
       </div>
 
       <div id="p2p-status" class="p2p-status hidden"></div>
       <div id="online-error" class="error-toast hidden"></div>
 
       <div class="modal-actions">
-        <button id="btn-online-back" class="sec-btn">Back</button>
+        <button id="btn-online-back" class="sec-btn" data-i18n="btn_back">Geri</button>
       </div>
     </div>
   </div>
 
-  <!-- ========== ONLINE LOBBY OVERLAY ========== -->
+  <!-- ========== ONLINE LOBBY OVERLAY (NORMAL & CO-OP TOURNAMENT) ========== -->
   <div id="lobby-screen" class="overlay hidden">
     <div class="modal-card glass-panel wide-card">
       <div class="lobby-header">
         <div>
           <h2 class="modal-title" style="margin:0;display:flex;align-items:center;gap:8px;">
-            Match Lobby
+            <span id="lobby-title-text" data-i18n="lobby_title">Maç Lobisi</span>
             <span id="lobby-role-badge" class="vis-badge host">P2P HOST</span>
           </h2>
-          <div id="lobby-status-text" class="lobby-sub">Pick your team &amp; role slot</div>
+          <div id="lobby-status-text" class="lobby-sub" data-i18n="lobby_sub">Takımını ve rolünü seç</div>
         </div>
         <div class="lobby-code-actions">
-          <button id="btn-copy-invite" class="sec-btn invite-btn">🔗 Copy Invite Link</button>
+          <button id="btn-copy-invite" class="sec-btn invite-btn" data-i18n="btn_copy_invite">🔗 Davet Linki Kopyala</button>
           <div class="room-code-box">
-            <span class="code-label">ROOM CODE</span>
+            <span class="code-label" data-i18n="lobby_room_code">ODA KODU</span>
             <span id="lobby-room-code" class="code-value">----</span>
           </div>
         </div>
@@ -276,29 +397,29 @@
         <div class="account-info">
           <span id="lobby-account-name" class="account-name">—</span>
           <span id="lobby-account-badge" class="account-badge guest">Misafir</span>
-          <span id="lobby-stats-pill" class="stats-pill">⚽ G: 0 • 🎯 A: 0</span>
+          <span id="lobby-stats-pill" class="stats-pill">⚽ G: 0 • 🎯 A: 0 • 🏆 0</span>
         </div>
         <div class="account-actions">
-          <button id="btn-lobby-leaderboard" class="lb-btn" type="button">🏆 Sıralama</button>
-          <button id="btn-lobby-character" class="char-btn" type="button">👕 Karakterim</button>
-          <button id="btn-lobby-upgrade-google" class="upgrade-google-btn hidden" type="button">Google ile Giriş Yap</button>
-          <button id="btn-lobby-logout" class="logout-btn" type="button">Çıkış Yap</button>
+          <button id="btn-lobby-leaderboard" class="lb-btn" type="button" data-i18n="btn_leaderboard">🏆 Sıralama</button>
+          <button id="btn-lobby-character" class="char-btn" type="button" data-i18n="btn_character">👕 Karakterim</button>
+          <button id="btn-lobby-upgrade-google" class="upgrade-google-btn hidden" type="button" data-i18n="btn_upgrade_google">Google ile Giriş Yap</button>
+          <button id="btn-lobby-logout" class="logout-btn" type="button" data-i18n="btn_logout">Çıkış Yap</button>
         </div>
       </div>
 
-      <div id="lobby-guest-note" class="lobby-guest-note hidden">
-        Karakter özelleştirme ve kalıcı gol/asist istatistikleri için Google hesabı gerekir.
+      <div id="lobby-guest-note" class="lobby-guest-note hidden" data-i18n="guest_lobby_note">
+        Karakter özelleştirme ve kalıcı istatistikler için Google hesabı gerekir.
       </div>
 
       <div class="lobby-name-row">
-        <label for="lobby-name-input">YOUR NAME:</label>
-        <input id="lobby-name-input" type="text" maxlength="16" value="Striker" placeholder="Kullanıcı adı" />
-        <button id="btn-lobby-name-save" class="sec-btn" style="padding:6px 12px;font-size:12px;">Update</button>
+        <label for="lobby-name-input" data-i18n="lobby_your_name">ADIN:</label>
+        <input id="lobby-name-input" type="text" maxlength="16" value="Striker" />
+        <button id="btn-lobby-name-save" class="sec-btn" style="padding:6px 12px;font-size:12px;" data-i18n="btn_update">Güncelle</button>
       </div>
 
       <div id="lobby-host-controls" class="host-bar">
         <div class="host-size-wrap">
-          <span class="section-label" style="margin:0;">SIZE:</span>
+          <span class="section-label" style="margin:0;" data-i18n="label_size_short">BOYUT:</span>
           <div class="size-pills compact" id="lobby-size-pills">
             <button class="pill-btn" data-size="2">2v2</button>
             <button class="pill-btn active" data-size="3">3v3</button>
@@ -306,39 +427,43 @@
             <button class="pill-btn" data-size="5">5v5</button>
           </div>
         </div>
-        <div class="host-arena-wrap">
-          <span class="section-label" style="margin:0;">SAHA:</span>
+        <div id="lobby-arena-wrap" class="host-arena-wrap">
+          <span class="section-label" style="margin:0;" data-i18n="label_arena_short">SAHA:</span>
           <div class="arena-pills compact" id="lobby-arena-pills">
-            <button class="pill-btn arena-btn active" data-arena="sokak">🚗 Sokak</button>
-            <button class="pill-btn arena-btn" data-arena="halisaha">🏟️ Halısaha</button>
-            <button class="pill-btn arena-btn" data-arena="orman">🌲 Orman</button>
+            <button class="pill-btn arena-btn active" data-arena="sokak" data-i18n="arena_sokak">🚗 Sokak</button>
+            <button class="pill-btn arena-btn" data-arena="halisaha" data-i18n="arena_halisaha">🏟️ Halısaha</button>
+            <button class="pill-btn arena-btn" data-arena="orman" data-i18n="arena_orman">🌲 Orman</button>
           </div>
         </div>
         <div class="host-checks">
           <label class="bot-toggle">
             <input id="lobby-fill-bots" type="checkbox" checked />
-            <span>AI Bot Fill</span>
+            <span data-i18n="lobby_fill_bots">AI Bot Doldur</span>
           </label>
         </div>
       </div>
 
       <div class="teams-grid">
         <div class="team-col blue-col">
-          <div class="team-col-title">BLUE TEAM</div>
+          <div id="lobby-blue-title" class="team-col-title" data-i18n="lobby_blue_team">MAVİ TAKIM</div>
           <div id="lobby-blue-slots" class="slots-list"></div>
         </div>
-        <div class="team-col red-col">
-          <div class="team-col-title">RED TEAM</div>
+        <div id="lobby-red-col" class="team-col red-col">
+          <div class="team-col-title" data-i18n="lobby_red_team">KIRMIZI TAKIM</div>
           <div id="lobby-red-slots" class="slots-list"></div>
+        </div>
+        <div id="lobby-coop-info" class="team-col coop-info-col hidden">
+          <div class="team-col-title" data-i18n="lobby_opponent_info">TURNUVA BİLGİSİ</div>
+          <div id="lobby-coop-card" class="coop-summary-card"></div>
         </div>
       </div>
 
       <div id="lobby-error" class="error-toast hidden"></div>
 
       <div class="modal-actions">
-        <button id="btn-lobby-leave" class="sec-btn">Leave Lobby</button>
-        <button id="btn-lobby-start" class="cta-btn btn-orange small-cta">Start Match!</button>
-        <div id="lobby-waiting-badge" class="waiting-badge hidden">Waiting for host to start…</div>
+        <button id="btn-lobby-leave" class="sec-btn" data-i18n="btn_leave_lobby">Lobiden Ayrıl</button>
+        <button id="btn-lobby-start" class="cta-btn btn-orange small-cta" data-i18n="btn_start_match">Maçı Başlat!</button>
+        <div id="lobby-waiting-badge" class="waiting-badge hidden" data-i18n="lobby_waiting_host">Kurucunun başlatması bekleniyor…</div>
       </div>
     </div>
   </div>
@@ -349,7 +474,7 @@
     <div class="hud-top-left">
       <div id="scoreboard" class="scoreboard">
         <div class="score-team blue-side">
-          <span class="score-label">MAVİ</span>
+          <span id="score-label-blue" class="score-label">MAVİ</span>
           <span id="score-blue" class="score-num">0</span>
         </div>
         <div class="score-mid">
@@ -359,7 +484,7 @@
         </div>
         <div class="score-team red-side">
           <span id="score-red" class="score-num">0</span>
-          <span class="score-label">KIRMIZI</span>
+          <span id="score-label-red" class="score-label">KIRMIZI</span>
         </div>
       </div>
     </div>
@@ -367,30 +492,29 @@
     <!-- Top-Right Collapsible Settings Menu (expands left) -->
     <div id="settings-wrapper" class="settings-wrapper">
       <div id="settings-drawer" class="settings-drawer" aria-hidden="true">
-        <button id="btn-exit-match" class="drawer-btn exit-btn" title="Çıkış">✕ Çıkış</button>
-        <button id="btn-hud-gfx" class="drawer-btn gfx-btn" title="Grafik Kalitesi">Grafik: Yüksek</button>
-        <button id="btn-fullscreen" class="drawer-btn fs-btn" title="Tam Ekran Aç/Kapat">⛶ Tam Ekran</button>
-        <button id="btn-mute" class="drawer-btn mute-btn" title="Ses Aç/Kapat">🔊 Ses</button>
+        <button id="btn-exit-match" class="drawer-btn exit-btn" data-i18n="hud_exit">✕ Çıkış</button>
+        <button id="btn-hud-gfx" class="drawer-btn gfx-btn">Grafik: Yüksek</button>
+        <button id="btn-fullscreen" class="drawer-btn fs-btn">⛶ Tam Ekran</button>
+        <button id="btn-mute" class="drawer-btn mute-btn">🔊 Ses</button>
       </div>
-      <button id="btn-settings-toggle" class="icon-btn settings-gear" aria-expanded="false" aria-label="Ayarlar" title="Ayarlar">⚙️</button>
+      <button id="btn-settings-toggle" class="icon-btn settings-gear" aria-expanded="false" data-i18n-aria="hud_settings_aria" data-i18n-title="hud_settings_aria" aria-label="Ayarlar" title="Ayarlar">⚙️</button>
     </div>
 
-    <!-- Goal & Assist Splash Banner (centered in pitch area) -->
+    <!-- Goal, Assist, Halftime & Golden Goal Splash Banner -->
     <div id="goal-splash" class="goal-splash hidden">
-      <div id="goal-splash-text" class="goal-splash-text">GOAL!</div>
+      <div id="goal-splash-text" class="goal-splash-text">GOL!</div>
       <div id="goal-splash-sub" class="goal-splash-sub">MAVİ GOL ATTI!</div>
       <div id="goal-splash-assist" class="goal-splash-assist hidden">🎯 Asist: —</div>
     </div>
 
     <!-- Right Dock: Ball Strike Point directly above Action Buttons -->
     <div id="hud-right-dock" class="hud-right-dock">
-      <!-- Interactive Ball Strike Point Selector (visible when Ball Carrier picks Shoot or Pass) -->
       <div id="strike-widget" class="strike-widget hidden">
         <div class="strike-header">
-          <span class="strike-title">VURUŞ NOKTASI</span>
-          <button id="btn-strike-center" class="strike-reset-btn" title="Merkeze sıfırla (veya topa çift tıkla)">Merkez</button>
+          <span class="strike-title" data-i18n="hud_strike_title">VURUŞ NOKTASI</span>
+          <button id="btn-strike-center" class="strike-reset-btn" data-i18n="hud_strike_center">Merkez</button>
         </div>
-        <div id="strike-pad" class="strike-pad" title="Vuruş noktasını sürükle • Merkeze almak için çift tıkla">
+        <div id="strike-pad" class="strike-pad">
           <canvas id="strike-ball-canvas" width="128" height="128"></canvas>
           <div id="strike-reticle" class="strike-reticle">
             <div class="strike-dot"></div>
@@ -399,44 +523,39 @@
         <div id="strike-label" class="strike-label">Merkez • Düz</div>
       </div>
 
-      <!-- Bottom-Right Action Controls -->
       <div id="control-bar" class="control-bar">
-        <!-- Ball Carrier Actions -->
         <div id="carrier-actions" class="bar-group hidden">
           <button class="action-btn shoot active" data-action="shoot">
-            <kbd>1</kbd> <span class="act-ico">🚀</span> <span class="act-lbl">ŞUT</span>
+            <kbd>1</kbd> <span class="act-ico">🚀</span> <span class="act-lbl" data-i18n="hud_act_shoot">ŞUT</span>
           </button>
           <button class="action-btn pass" data-action="pass">
-            <kbd>2</kbd> <span class="act-ico">🎯</span> <span class="act-lbl">PAS</span>
+            <kbd>2</kbd> <span class="act-ico">🎯</span> <span class="act-lbl" data-i18n="hud_act_pass">PAS</span>
           </button>
           <button class="action-btn dribble" data-action="dribble">
-            <kbd>3</kbd> <span class="act-ico">⚡</span> <span class="act-lbl">DRİBLİNG</span>
+            <kbd>3</kbd> <span class="act-ico">⚡</span> <span class="act-lbl" data-i18n="hud_act_dribble">DRİBLİNG</span>
           </button>
           <button id="btn-ready-carrier" class="ready-btn">HAZIR! <kbd>Space</kbd></button>
         </div>
 
-        <!-- Off-ball Outfield Movement (+ Gelişine Şut inside opponent's penalty box!) -->
         <div id="offball-actions" class="bar-group hidden">
           <button id="btn-offball-fts" class="action-btn fts hidden" data-offball-action="first_time_shot">
-            <kbd>1</kbd> <span class="act-ico">⚡</span> <span class="act-lbl">ŞUT (Gelişine)</span>
+            <kbd>1</kbd> <span class="act-ico">⚡</span> <span class="act-lbl" data-i18n="hud_act_fts">ŞUT (Gelişine)</span>
           </button>
           <button id="btn-offball-move" class="action-btn move active" data-offball-action="move">
-            <kbd>2</kbd> <span class="act-ico">🏃</span> <span class="act-lbl">HAREKET</span>
+            <kbd>2</kbd> <span class="act-ico">🏃</span> <span class="act-lbl" data-i18n="hud_act_move">HAREKET</span>
           </button>
           <button id="btn-ready-offball" class="ready-btn">HAZIR! <kbd>Space</kbd></button>
         </div>
 
-        <!-- Push Phase Passive Indicator -->
         <div id="push-indicator" class="bar-group hidden">
-          <div class="role-pill pushing">⚡ OYNANIYOR…</div>
+          <div class="role-pill pushing" data-i18n="hud_pushing">⚡ OYNANIYOR…</div>
         </div>
 
-        <!-- Goalkeeper Real-Time Bar (Always active in PLAN & PUSH!) -->
         <div id="gk-controls" class="bar-group hidden">
-          <div class="role-pill gk-pill">🧤 KALECİ</div>
-          <button id="btn-gk-dive" class="ready-btn dive-btn">DAL!</button>
+          <div class="role-pill gk-pill" data-i18n="hud_gk_pill">🧤 KALECİ</div>
+          <button id="btn-gk-dive" class="ready-btn dive-btn" data-i18n="hud_gk_dive">DAL!</button>
           <div class="dive-meter">
-            <span class="dive-label">DALIŞ</span>
+            <span class="dive-label" data-i18n="hud_gk_dive_label">DALIŞ</span>
             <div class="dive-track"><div id="dive-fill" class="dive-fill"></div></div>
           </div>
         </div>
@@ -466,8 +585,8 @@
         <span class="phone-glyph">📱</span>
         <span class="rotate-arrow">↻</span>
       </div>
-      <div class="rotate-title">Daha iyi oyun deneyimi için telefonunuzu yan çevirin</div>
-      <div class="rotate-sub">Yatay moda geçince oyun otomatik devam eder</div>
+      <div class="rotate-title" data-i18n="rotate_title">Daha iyi oyun deneyimi için telefonunuzu yan çevirin</div>
+      <div class="rotate-sub" data-i18n="rotate_sub">Yatay moda geçince oyun otomatik devam eder</div>
     </div>
   </div>
 
@@ -475,49 +594,49 @@
   <div id="character-modal" class="overlay hidden">
     <div class="modal-card glass-panel char-modal-card">
       <div class="char-modal-header">
-        <h2 class="modal-title" style="margin:0;">👕 Karakterim</h2>
-        <button id="btn-char-close" class="icon-btn small-close" type="button" aria-label="Kapat">✕</button>
+        <h2 class="modal-title" style="margin:0;" data-i18n="char_title">👕 Karakterim</h2>
+        <button id="btn-char-close" class="icon-btn small-close" type="button" data-i18n-aria="btn_close" aria-label="Kapat">✕</button>
       </div>
 
       <div class="char-layout">
         <div class="char-preview-col">
           <div class="char-preview-box">
             <canvas id="char-preview-canvas" width="280" height="300"></canvas>
-            <div class="char-preview-hint">Döndürmek için sürükle</div>
+            <div class="char-preview-hint" data-i18n="char_drag_hint">Döndürmek için sürükle</div>
           </div>
-          <div id="char-guest-note" class="char-guest-note hidden">
+          <div id="char-guest-note" class="char-guest-note hidden" data-i18n="char_guest_note">
             Kalıcı kaydetme için Google ile giriş yapın (önizleme yerel olarak saklanır).
           </div>
         </div>
 
         <div class="char-controls-col">
           <div class="char-group">
-            <div class="section-label">SAÇ MODELİ / ŞAPKA</div>
+            <div class="section-label" data-i18n="char_hair_label">SAÇ MODELİ / ŞAPKA</div>
             <div id="char-hair-styles" class="char-pill-grid"></div>
           </div>
 
           <div class="char-group">
-            <div class="section-label">GÖZLÜK</div>
+            <div class="section-label" data-i18n="char_glasses_label">GÖZLÜK</div>
             <div id="char-glasses-styles" class="char-pill-grid"></div>
           </div>
 
           <div class="char-group">
-            <div class="section-label">SAÇ RENGİ</div>
+            <div class="section-label" data-i18n="char_hair_color_label">SAÇ RENGİ</div>
             <div id="char-hair-colors" class="swatch-row"></div>
           </div>
 
           <div class="char-group">
-            <div class="section-label">TEN RENGİ</div>
+            <div class="section-label" data-i18n="char_skin_color_label">TEN RENGİ</div>
             <div id="char-skin-colors" class="swatch-row"></div>
           </div>
 
           <div class="char-group">
-            <div class="section-label">KRAMPON RENGİ</div>
+            <div class="section-label" data-i18n="char_boot_color_label">KRAMPON RENGİ</div>
             <div id="char-boot-colors" class="swatch-row"></div>
           </div>
 
           <div class="char-group">
-            <div class="section-label">FORMA NUMARASI (1–99)</div>
+            <div class="section-label" data-i18n="char_number_label">FORMA NUMARASI (1–99)</div>
             <div class="number-stepper">
               <button id="btn-num-minus" class="step-btn" type="button">−</button>
               <input id="char-number-input" type="number" min="1" max="99" value="10" />
@@ -530,8 +649,8 @@
       </div>
 
       <div class="modal-actions">
-        <button id="btn-char-cancel" class="sec-btn" type="button">İptal</button>
-        <button id="btn-char-save" class="cta-btn btn-emerald small-cta" type="button">Kaydet</button>
+        <button id="btn-char-cancel" class="sec-btn" type="button" data-i18n="btn_cancel">İptal</button>
+        <button id="btn-char-save" class="cta-btn btn-emerald small-cta" type="button" data-i18n="btn_save">Kaydet</button>
       </div>
     </div>
   </div>
@@ -541,8 +660,8 @@
     <div class="modal-card glass-panel kit-modal-card">
       <div class="kit-header">
         <div>
-          <h2 class="modal-title" style="margin:0;">👕 Soyunma Odası — Forma Oylaması</h2>
-          <div id="kit-vote-sub" class="lobby-sub">Takımının formasını seç</div>
+          <h2 class="modal-title" style="margin:0;" data-i18n="kit_title">👕 Soyunma Odası — Forma Oylaması</h2>
+          <div id="kit-vote-sub" class="lobby-sub" data-i18n="kit_sub_default">Takımının formasını seç</div>
         </div>
         <div class="kit-header-right">
           <span id="kit-team-badge" class="status-team-badge blue">MAVİ</span>
@@ -554,12 +673,12 @@
 
       <div class="kit-footer">
         <div id="kit-bot-preview" class="kit-bot-preview hidden">
-          Rakip Forması: <b id="kit-bot-name">—</b>
+          <span data-i18n="kit_opp_label">Rakip Forması:</span> <b id="kit-bot-name">—</b>
         </div>
         <div class="modal-actions kit-actions">
-          <button id="btn-kit-back" class="sec-btn" type="button">Geri</button>
-          <button id="btn-kit-start" class="cta-btn btn-orange small-cta" type="button">Maça Başla</button>
-          <div id="kit-online-wait" class="waiting-badge hidden">Oylama bitince maç başlıyor…</div>
+          <button id="btn-kit-back" class="sec-btn" type="button" data-i18n="btn_back">Geri</button>
+          <button id="btn-kit-start" class="cta-btn btn-orange small-cta" type="button" data-i18n="kit_start_btn">Maça Başla</button>
+          <div id="kit-online-wait" class="waiting-badge hidden" data-i18n="kit_online_wait">Oylama bitince maç başlıyor…</div>
         </div>
       </div>
     </div>
@@ -569,16 +688,16 @@
   <div id="leaderboard-modal" class="overlay hidden">
     <div class="modal-card glass-panel lb-modal-card">
       <div class="char-modal-header">
-        <h2 class="modal-title" style="margin:0;">🏆 Sunucu Sıralaması</h2>
+        <h2 class="modal-title" style="margin:0;" data-i18n="lb_title">🏆 Sunucu Sıralaması</h2>
         <div style="display:flex;align-items:center;gap:6px;">
-          <button id="btn-lb-refresh" class="icon-btn small-close" type="button" title="Yenile">🔄</button>
-          <button id="btn-lb-close" class="icon-btn small-close" type="button" aria-label="Kapat">✕</button>
+          <button id="btn-lb-refresh" class="icon-btn small-close" type="button" data-i18n-title="btn_refresh" title="Yenile">🔄</button>
+          <button id="btn-lb-close" class="icon-btn small-close" type="button" data-i18n-aria="btn_close" aria-label="Kapat">✕</button>
         </div>
       </div>
 
       <div class="lb-tabs">
-        <button id="tab-lb-goals" class="lb-tab active" type="button">⚽ Gol Krallığı</button>
-        <button id="tab-lb-assists" class="lb-tab" type="button">🎯 Asist Krallığı</button>
+        <button id="tab-lb-goals" class="lb-tab active" type="button" data-i18n="lb_tab_goals">⚽ Gol Krallığı</button>
+        <button id="tab-lb-assists" class="lb-tab" type="button" data-i18n="lb_tab_assists">🎯 Asist Krallığı</button>
       </div>
 
       <div id="lb-status" class="lb-status hidden"></div>
@@ -589,13 +708,14 @@
   <!-- ========== MATCH END OVERLAY ========== -->
   <div id="end-screen" class="overlay hidden">
     <div class="modal-card glass-panel end-card">
-      <div class="trophy-icon">🏆</div>
+      <div id="end-trophy-icon" class="trophy-icon">🏆</div>
       <h2 id="end-title" class="end-title">BLUE WINS!</h2>
-      <div id="end-score" class="end-score">5 — 2</div>
+      <div id="end-score" class="end-score">0 — 0</div>
       <div class="modal-actions center-actions end-actions-row">
-        <button id="btn-end-rematch" class="cta-btn btn-emerald small-cta">Rematch</button>
-        <button id="btn-end-lobby" class="sec-btn">Lobby</button>
-        <button id="btn-end-menu" class="sec-btn home-icon-btn" title="Ana Menü" aria-label="Ana Menü">
+        <button id="btn-end-rematch" class="cta-btn btn-emerald small-cta" data-i18n="end_rematch">Rematch</button>
+        <button id="btn-end-bracket" class="cta-btn btn-gold small-cta hidden" data-i18n="tourn_view_bracket">Braketi Gör</button>
+        <button id="btn-end-lobby" class="sec-btn" data-i18n="end_lobby">Lobi</button>
+        <button id="btn-end-menu" class="sec-btn home-icon-btn" data-i18n-title="btn_home_title" data-i18n-aria="btn_home_title" title="Ana Menü" aria-label="Ana Menü">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 10.5L12 3l9 7.5"></path>
             <path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5"></path>
@@ -607,7 +727,7 @@
 
   <div id="global-toast" class="global-toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="vendor/peerjs.min.js?v=20261226_v5"></script>
-  <script type="module" src="src/main.js?v=20261226_v5"></script>
+  <script src="vendor/peerjs.min.js?v=20261226_v6"></script>
+  <script type="module" src="src/main.js?v=20261226_v6"></script>
 </body>
 </html>

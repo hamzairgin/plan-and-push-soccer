@@ -9,6 +9,7 @@ import {
   sanitizeArenaId,
 } from './constants.js';
 import { buildArcLengthTable, clamp, evalGkArc, sample3DTrajectory } from './math.js';
+import { t } from './i18n.js';
 import {
   DEFAULT_TEAM_KITS,
   TEAM_KITS,
@@ -2275,7 +2276,7 @@ export class GameRenderer {
         el._cCls = cls;
         el.className = cls;
       }
-      const txt = isYou ? (p.role === 'gk' ? '★ YOU • GK' : '★ YOU') : p.name;
+      const txt = isYou ? (p.role === 'gk' ? t('hud_you_gk') : t('hud_you')) : p.name;
       if (el._cTxt !== txt) {
         el._cTxt = txt;
         el.textContent = txt;

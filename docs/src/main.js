@@ -24,6 +24,15 @@ import { InputController } from './input.js';
 import { ArcadeAudio } from './audio.js';
 import { PeerMultiplayer } from './network.js';
 import { buildPlanFromAim } from './math.js';
+import { getLang, setLang, t, applyDomTranslations } from './i18n.js';
+import {
+  ROUND_KEYS,
+  createTournament,
+  getMatchSetupForCurrentRound,
+  getPlayerCurrentMatch,
+  getTeamById,
+  recordPlayerMatchAndAdvance,
+} from './tournament.js';
 import {
   subscribeAuthState,
   signInWithGoogle,
@@ -86,6 +95,15 @@ const state = {
   matchStatRecorded: false,
   lastGoalEventKey: '',
   pendingInviteCode: null,
+  isTournamentMatch: false,
+  tournPlayMode: 'solo', // 'solo' | 'coop'
+  tournArenaMode: 'random',
+  tournKitId: 'turquoise_gold',
+  tournTeamSize: 3,
+  tournament: null,
+  tournLastOutcome: null,
+  tournChampionCelebrated: false,
+  bgArenaIndex: 0,
 };
 
 // Persist Graphics quality preference (High / Low)
@@ -102,18 +120,32 @@ function applyGraphicsMode(mode) {
     localStorage.setItem('ppsoccer_gfx', actual);
   } catch {}
   const isLow = actual === 'low';
-  const menuBtn = $('btn-menu-gfx');
   const hudBtn = $('btn-hud-gfx');
-  if (menuBtn) {
-    menuBtn.textContent = isLow ? '⚡ Grafik: DÜŞÜK' : '⚡ Grafik: YÜKSEK';
-    menuBtn.classList.toggle('is-low', isLow);
-  }
   if (hudBtn) {
-    hudBtn.textContent = isLow ? 'Grafik: Düşük' : 'Grafik: Yüksek';
+    hudBtn.textContent = isLow ? t('hud_gfx_low') : t('hud_gfx_high');
     hudBtn.classList.toggle('is-low', isLow);
   }
 }
 applyGraphicsMode(savedGfx);
+
+function updateAudioControlsUI() {
+  const muted = Boolean(audio.muted);
+  const pct = Math.round((audio.getVolume ? audio.getVolume() : 0.8) * 100);
+  const slider = $('settings-volume-slider');
+  const valEl = $('settings-volume-val');
+  const sMuteBtn = $('btn-settings-mute');
+  const hudMuteBtn = $('btn-mute');
+  if (slider) slider.value = String(pct);
+  if (valEl) valEl.textContent = `${muted ? 0 : pct}%`;
+  if (sMuteBtn) {
+    sMuteBtn.textContent = muted || pct === 0 ? '🔇' : pct < 45 ? '🔉' : '🔊';
+    sMuteBtn.classList.toggle('is-muted', muted || pct === 0);
+  }
+  if (hudMuteBtn) {
+    hudMuteBtn.textContent = muted ? t('hud_sound_off') : t('hud_sound_on');
+    hudMuteBtn.classList.toggle('is-muted', muted);
+  }
+}
 
 // ==================== MOBILE ORIENTATION LOCK & LAYOUT INSETS ====================
 function isTouchOrMobile() {
@@ -171,7 +203,7 @@ function updateFullscreenButton() {
   const btn = $('btn-fullscreen');
   if (!btn) return;
   const active = Boolean(getFullscreenElement());
-  btn.textContent = active ? '⛶ Küçült' : '⛶ Tam Ekran';
+  btn.textContent = active ? t('hud_fs_exit') : t('hud_fs_enter');
   btn.classList.toggle('is-active', active);
 }
 
@@ -189,7 +221,7 @@ function toggleFullscreen() {
   const btn = $('btn-fullscreen');
   if (!isFullscreenSupported()) {
     if (btn) {
-      btn.textContent = 'Ana Ekrana Ekle';
+      btn.textContent = t('hud_fs_hint');
       clearTimeout(fsHintTimer);
       fsHintTimer = setTimeout(updateFullscreenButton, 2200);
     }
@@ -343,17 +375,17 @@ function updateStrikeWidgetUI(hitX, hitY) {
   const hasH = Math.abs(hitX) >= 0.14;
   const hasV = Math.abs(hitY) >= 0.14;
   if (!hasH && !hasV) {
-    label.textContent = 'Merkez • Düz';
+    label.textContent = t('hud_strike_straight');
     return;
   }
   if (hasH && !hasV) {
-    label.textContent = hitX > 0 ? 'Sağdan Sola Falso' : 'Soldan Sağa Falso';
+    label.textContent = hitX > 0 ? t('hud_strike_rl_curl') : t('hud_strike_lr_curl');
     return;
   }
-  if (hitX >= 0.14) parts.push('Sola Kavis');
-  else if (hitX <= -0.14) parts.push('Sağa Kavis');
-  if (hitY <= -0.14) parts.push('Aşırtma');
-  else if (hitY >= 0.14) parts.push('Sert Alçak');
+  if (hitX >= 0.14) parts.push(t('hud_strike_l_curl'));
+  else if (hitX <= -0.14) parts.push(t('hud_strike_r_curl'));
+  if (hitY <= -0.14) parts.push(t('hud_strike_chip'));
+  else if (hitY >= 0.14) parts.push(t('hud_strike_low'));
   label.textContent = parts.join(' • ');
 }
 
@@ -408,6 +440,8 @@ function showScreen(name) {
   $('online-screen').classList.toggle('hidden', name !== 'online');
   $('lobby-screen').classList.toggle('hidden', name !== 'lobby');
   $('kit-vote-screen')?.classList.toggle('hidden', name !== 'kit-vote');
+  $('tournament-setup-screen')?.classList.toggle('hidden', name !== 'tournament-setup');
+  $('tournament-bracket-screen')?.classList.toggle('hidden', name !== 'tournament-bracket');
   $('match-hud').classList.toggle('hidden', name !== 'match');
   if (name !== 'kit-vote') stopKitVoteDisplayTimer();
   if (name !== 'match') {
@@ -423,32 +457,24 @@ function showScreen(name) {
 
 function syncSizePills(size) {
   state.selectedSize = Number(size);
-  const cfg = PITCH_CONFIGS[state.selectedSize];
-  ['menu-size-pills', 'train-size-pills', 'online-size-pills'].forEach((gid) => {
+  ['train-size-pills', 'online-size-pills'].forEach((gid) => {
     const group = $(gid);
     if (!group) return;
     group.querySelectorAll('.pill-btn').forEach((btn) => {
       btn.classList.toggle('active', Number(btn.dataset.size) === state.selectedSize);
     });
   });
-  $('menu-size-desc').textContent = cfg.desc;
-  if (state.screen === 'menu') {
-    menuPreviewSim = new MatchSimulation({ teamSize: state.selectedSize, arena: state.selectedArena, humanTeam: 'blue', humanRole: 'outfield' });
-  }
 }
 
 function syncArenaPills(arena) {
   state.selectedArena = sanitizeArenaId(arena);
-  const cfg = ARENAS[state.selectedArena];
-  ['menu-arena-pills', 'train-arena-pills', 'online-arena-pills'].forEach((gid) => {
+  ['train-arena-pills', 'online-arena-pills'].forEach((gid) => {
     const group = $(gid);
     if (!group) return;
     group.querySelectorAll('.pill-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.arena === state.selectedArena);
     });
   });
-  const descEl = $('menu-arena-desc');
-  if (descEl && cfg) descEl.textContent = cfg.desc;
   if (menuPreviewSim) menuPreviewSim.arena = state.selectedArena;
 }
 
@@ -465,6 +491,11 @@ function buildSimSnapshot(sim) {
     matchClockSec: sim.matchClockSec || 0,
     half: sim.half || 1,
     sidesSwapped: Boolean(sim.sidesSwapped),
+    isKnockout: Boolean(sim.isKnockout),
+    isGoldenGoal: Boolean(sim.isGoldenGoal),
+    goldenGoalWon: Boolean(sim.goldenGoalWon),
+    blueTeamName: sim.blueTeamName || null,
+    redTeamName: sim.redTeamName || null,
     score: sim.score,
     lastScorerTeam: sim.lastScorerTeam,
     winnerTeam: sim.winnerTeam,
@@ -563,14 +594,17 @@ const net = new PeerMultiplayer({
       state.lobby = null;
       state.sim = null;
       state.pingMs = null;
+      state.tournament = null;
+      state.isTournamentMatch = false;
       state.pendingMatchStats = { goals: 0, assists: 0 };
       state.matchCompletedNormally = false;
       resetTeamKitTheme();
-      showGlobalToast(msg.message || 'Odadan çıkarıldınız.', 3600);
+      showGlobalToast(t('lobby_kicked_msg'), 3600);
       showScreen('menu');
     } else if (msg.type === 'return_to_lobby') {
       state.sim = null;
       state.lobby = msg.lobby;
+      state.isTournamentMatch = false;
       state.lastShownEnd = false;
       state.lastCountdownInt = null;
       state.pendingMatchStats = { goals: 0, assists: 0 };
@@ -580,14 +614,50 @@ const net = new PeerMultiplayer({
       updateStrikeWidgetUI(0, 0);
       renderLobby();
       showScreen('lobby');
+    } else if (msg.type === 'tournament_state') {
+      state.tournament = msg.tournament;
+      state.tournChampionCelebrated = false;
+      state.sim = null;
+      state.isTournamentMatch = false;
+      resetTeamKitTheme();
+      renderTournamentBracket();
+      showScreen('tournament-bracket');
+    } else if (msg.type === 'tournament_match_result') {
+      state.tournament = msg.tournament;
+      state.tournLastOutcome = msg.outcome || null;
+      if (state.screen === 'match' && state.sim?.phase === 'match_end') {
+        const isChamp = Boolean(msg.outcome?.isChampion);
+        const btnBracket = $('btn-end-bracket');
+        if (btnBracket) btnBracket.classList.remove('hidden');
+        if (isChamp && !state.tournChampionCelebrated) {
+          state.tournChampionCelebrated = true;
+          audio.playChampionFanfare();
+          renderer.spawnGoalConfetti(state.sim.pitch, 'blue');
+          $('end-title').textContent = t('tourn_champion_title', { team: state.tournament?.config?.teamName || '' });
+          $('end-title').style.color = '#f59f00';
+        }
+        if (!state.matchStatRecorded && !state.auth.isGuest && state.auth.user?.uid) {
+          state.matchStatRecorded = true;
+          const toCommit = {
+            goals: state.pendingMatchStats.goals,
+            assists: state.pendingMatchStats.assists,
+            won: !msg.outcome?.isEliminated,
+            tournamentWon: isChamp,
+          };
+          state.pendingMatchStats = { goals: 0, assists: 0 };
+          commitCompletedMatchStats(state.auth.user.uid, toCommit);
+        }
+      }
     } else if (msg.type === 'room_left') {
       state.lobby = null;
       state.sim = null;
       state.pingMs = null;
+      state.isTournamentMatch = false;
+      state.tournament = null;
       // Early disconnect / leave discards pending stats without writing to Firestore
       state.pendingMatchStats = { goals: 0, assists: 0 };
       state.matchCompletedNormally = false;
-      if (state.screen === 'lobby' || state.screen === 'match') {
+      if (state.screen === 'lobby' || state.screen === 'match' || state.screen === 'tournament-bracket') {
         showScreen('online');
       }
     } else if (msg.type === 'kit_voting_start') {
@@ -609,6 +679,7 @@ const net = new PeerMultiplayer({
     } else if (msg.type === 'match_started') {
       stopKitVoteDisplayTimer();
       state.mode = 'online';
+      state.isTournamentMatch = Boolean(msg.isTournament);
       state.localPlayerId = msg.playerId;
       state.lastCountdownInt = null;
       state.lastShownEnd = false;
@@ -632,6 +703,9 @@ const net = new PeerMultiplayer({
           arena: msg.arena || (state.lobby ? state.lobby.arena : DEFAULT_ARENA),
           teamKits: state.teamKits,
           slotAssignments: msg.slots,
+          isKnockout: Boolean(msg.isKnockout),
+          blueTeamName: msg.blueTeamName || null,
+          redTeamName: msg.redTeamName || null,
           isClientReplica: true,
         });
         if (msg.sync) state.sim.applyPhaseSync(msg.sync);
@@ -724,9 +798,43 @@ function renderLobby() {
   const lob = state.lobby;
   if (!lob) return;
   const isHost = lob.hostId === state.myClientId;
+  const isCoopTourn = lob.roomMode === 'tournament';
   $('lobby-room-code').textContent = lob.code;
   $('lobby-fill-bots').checked = Boolean(lob.fillBots);
   $('lobby-fill-bots').disabled = !isHost;
+
+  const titleEl = $('lobby-title-text');
+  const subEl = $('lobby-status-text');
+  if (titleEl) titleEl.textContent = isCoopTourn ? t('lobby_title_coop') : t('lobby_title');
+  if (subEl) subEl.textContent = isCoopTourn ? t('lobby_sub_coop') : t('lobby_sub');
+
+  const blueTitleEl = $('lobby-blue-title');
+  if (blueTitleEl) blueTitleEl.textContent = isCoopTourn ? t('lobby_your_squad') : t('lobby_blue_team');
+
+  $('lobby-arena-wrap')?.classList.toggle('hidden', isCoopTourn);
+  $('lobby-red-col')?.classList.toggle('hidden', isCoopTourn);
+  $('lobby-coop-info')?.classList.toggle('hidden', !isCoopTourn);
+
+  if (isCoopTourn) {
+    const tc = lob.tournamentConfig || {};
+    const kit = TEAM_KITS[sanitizeKitId(tc.kitId, DEFAULT_TEAM_KITS.blue)];
+    const arenaLabel = tc.arenaMode === 'random' ? t('arena_random') : t(`arena_${sanitizeArenaId(tc.arenaMode)}`);
+    const card = $('lobby-coop-card');
+    if (card) {
+      card.innerHTML = `
+        <div>🏆 <b>${tc.teamName || state.auth.displayName || 'FC Striker'}</b></div>
+        <div>👕 ${kit ? kit.name : '—'}</div>
+        <div>🏟️ ${arenaLabel} • ${lob.teamSize}v${lob.teamSize}</div>
+        <div style="font-size:11.5px;color:#5b7290;">${t('tourn_ai_note')}</div>
+      `;
+    }
+  }
+
+  const startBtn = $('btn-lobby-start');
+  if (startBtn) {
+    startBtn.textContent = isCoopTourn ? t('lobby_start_tournament') : t('btn_start_match');
+    startBtn.classList.toggle('hidden', !isHost);
+  }
 
   const badge = $('lobby-role-badge');
   badge.textContent = isHost ? 'P2P HOST' : 'P2P GUEST';
@@ -754,7 +862,6 @@ function renderLobby() {
   }
   syncAccountUI();
 
-  $('btn-lobby-start').classList.toggle('hidden', !isHost);
   $('lobby-waiting-badge').classList.toggle('hidden', isHost);
 
   const blueWrap = $('lobby-blue-slots');
@@ -772,8 +879,8 @@ function renderLobby() {
     const occLabel = slot.clientId
       ? `${slot.name}${slot.isHost ? ' ★' : ''}`
       : lob.fillBots
-        ? 'AI Bot (Open)'
-        : 'Open Slot';
+        ? t('lobby_slot_bot')
+        : t('lobby_slot_open');
     btn.innerHTML = `
       <span class="slot-role ${slot.role === 'gk' ? 'gk' : ''}">${roleLabel}</span>
       <span>${occLabel}</span>
@@ -790,8 +897,8 @@ function renderLobby() {
       const kickBtn = document.createElement('button');
       kickBtn.type = 'button';
       kickBtn.className = 'slot-kick-btn';
-      kickBtn.title = `${slot.name} oyuncusunu odadan at`;
-      kickBtn.setAttribute('aria-label', `${slot.name} at`);
+      kickBtn.title = t('lobby_kick_title', { name: slot.name });
+      kickBtn.setAttribute('aria-label', t('lobby_kick_title', { name: slot.name }));
       kickBtn.textContent = '✕';
       kickBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -847,8 +954,8 @@ function processEvents(events, pitch) {
       state.autBannerUntil = Date.now() + 1400;
       const splash = $('goal-splash');
       splash.classList.remove('is-assist-splash');
-      $('goal-splash-text').textContent = 'AUT!';
-      $('goal-splash-sub').textContent = 'Üstten Dışarı';
+      $('goal-splash-text').textContent = t('splash_out_high');
+      $('goal-splash-sub').textContent = t('splash_out_high_sub');
       $('goal-splash-assist').classList.add('hidden');
       splash.classList.remove('hidden');
     } else if (ev.type === 'halftime') {
@@ -858,8 +965,19 @@ function processEvents(events, pitch) {
       state.lastCountdownInt = null;
       const splash = $('goal-splash');
       splash.classList.remove('is-assist-splash');
-      $('goal-splash-text').textContent = 'DEVRE ARASI';
-      $('goal-splash-sub').textContent = 'HALF TIME — Kaleler Değişiyor!';
+      $('goal-splash-text').textContent = t('splash_halftime');
+      $('goal-splash-sub').textContent = t('splash_halftime_sub');
+      $('goal-splash-assist').classList.add('hidden');
+      splash.classList.remove('hidden');
+    } else if (ev.type === 'golden_goal_start') {
+      audio.playGoldenGoalAlert();
+      input.resetTurn();
+      updateStrikeWidgetUI(0, 0);
+      state.lastCountdownInt = null;
+      const splash = $('goal-splash');
+      splash.classList.remove('is-assist-splash');
+      $('goal-splash-text').textContent = t('splash_golden_goal');
+      $('goal-splash-sub').textContent = t('splash_golden_goal_sub');
       $('goal-splash-assist').classList.add('hidden');
       splash.classList.remove('hidden');
     } else if (ev.type === 'goal') {
@@ -872,25 +990,28 @@ function processEvents(events, pitch) {
       const titleEl = $('goal-splash-text');
       const subEl = $('goal-splash-sub');
       const assistEl = $('goal-splash-assist');
-      const teamLabel = ev.team === 'red' ? 'KIRMIZI' : 'MAVİ';
+      const teamLabel =
+        ev.team === 'red'
+          ? state.sim?.redTeamName || t('hud_team_red')
+          : state.sim?.blueTeamName || t('hud_team_blue');
       const isLocalAssister = Boolean(ev.assisterId && ev.assisterId === state.localPlayerId);
       const isLocalScorer = Boolean(!ev.isOwnGoal && ev.scorerId && ev.scorerId === state.localPlayerId);
 
       if (isLocalAssister) {
         splash.classList.add('is-assist-splash');
-        titleEl.textContent = '🎯 ASİST!';
-        subEl.textContent = `Gol: ${ev.scorerName || teamLabel}`;
+        titleEl.textContent = t('splash_assist_you');
+        subEl.textContent = t('splash_goal_by', { name: ev.scorerName || teamLabel });
         assistEl.classList.add('hidden');
       } else {
         splash.classList.remove('is-assist-splash');
-        titleEl.textContent = 'GOL!';
+        titleEl.textContent = ev.goldenGoal ? t('splash_golden_goal') : t('splash_goal');
         subEl.textContent = ev.isOwnGoal
-          ? `${teamLabel} • KENDİ KALESİNE`
+          ? t('splash_own_goal', { team: teamLabel })
           : ev.scorerName
             ? `${ev.scorerName} (${teamLabel})`
-            : `${teamLabel} GOL ATTI!`;
+            : t('splash_goal_team', { team: teamLabel });
         if (ev.assisterName) {
-          assistEl.textContent = `🎯 Asist: ${ev.assisterName}`;
+          assistEl.textContent = t('splash_assist_by', { name: ev.assisterName });
           assistEl.classList.remove('hidden');
         } else {
           assistEl.classList.add('hidden');
@@ -922,12 +1043,16 @@ function setHudText(id, val) {
 
 function updateHud(snap) {
   if (!snap || state.screen !== 'match') return;
+  const blueLabel = snap.blueTeamName || t('hud_team_blue');
+  const redLabel = snap.redTeamName || t('hud_team_red');
+  setHudText('score-label-blue', blueLabel);
+  setHudText('score-label-red', redLabel);
   setHudText('score-blue', snap.score.blue);
   setHudText('score-red', snap.score.red);
   setHudText('hud-mode-badge', `${snap.teamSize}v${snap.teamSize}`);
-  setHudText('hud-turn', `Tur ${snap.turnNumber}`);
+  setHudText('hud-turn', t('hud_turn', { n: snap.turnNumber }));
   const matchMin = Math.min(90, Math.floor((snap.matchClockSec || 0) / 2));
-  setHudText('hud-clock', `${String(matchMin).padStart(2, '0')}'`);
+  setHudText('hud-clock', snap.isGoldenGoal ? 'GG' : `${String(matchMin).padStart(2, '0')}'`);
 
   const pill = $('bottom-status-pill');
   const pillCls = `bottom-status-pill phase-${snap.phase}`;
@@ -943,16 +1068,18 @@ function updateHud(snap) {
   }
   const phaseLabel =
     snap.phase === 'plan'
-      ? 'PLAN!'
+      ? t('hud_phase_plan')
       : snap.phase === 'push'
-        ? 'PUSH!'
+        ? t('hud_phase_push')
         : snap.phase === 'goal'
-          ? 'GOL!'
+          ? t('hud_phase_goal')
           : snap.phase === 'halftime'
-            ? 'DEVRE'
-            : 'SONUÇ!';
+            ? t('hud_phase_halftime')
+            : snap.phase === 'golden_goal_intro'
+              ? t('hud_phase_gg')
+              : t('hud_phase_end');
   setHudText('phase-text', phaseLabel);
-  setHudText('phase-time', snap.phase === 'match_end' ? "90'" : snap.phaseTimer.toFixed(1));
+  setHudText('phase-time', snap.phase === 'match_end' ? (snap.isGoldenGoal ? 'GG' : "90'") : snap.phaseTimer.toFixed(1));
   const pct = snap.phaseDuration > 0 ? Math.max(0, Math.min(100, (snap.phaseTimer / snap.phaseDuration) * 100)) : 0;
   const pctStr = `${pct.toFixed(1)}%`;
   if (hudCache.barPct !== pctStr) {
@@ -960,7 +1087,7 @@ function updateHud(snap) {
     $('phase-bar-fill').style.width = pctStr;
   }
 
-  if (snap.phase !== 'goal' && snap.phase !== 'halftime' && Date.now() >= state.autBannerUntil) {
+  if (snap.phase !== 'goal' && snap.phase !== 'halftime' && snap.phase !== 'golden_goal_intro' && Date.now() >= state.autBannerUntil) {
     $('goal-splash').classList.add('hidden');
   }
 
@@ -978,7 +1105,7 @@ function updateHud(snap) {
   const teamBadge = $('hud-team-badge');
   if (teamBadge && me) {
     const isRed = me.team === 'red';
-    teamBadge.textContent = isRed ? 'KIRMIZI' : 'MAVİ';
+    teamBadge.textContent = isRed ? redLabel : blueLabel;
     teamBadge.classList.toggle('red', isRed);
     teamBadge.classList.toggle('blue', !isRed);
   }
@@ -1015,46 +1142,82 @@ function updateHud(snap) {
     const btnO = $('btn-ready-offball');
     btnC.classList.toggle('is-ready', Boolean(me.ready));
     btnO.classList.toggle('is-ready', Boolean(me.ready));
-    btnC.innerHTML = me.ready ? 'HAZIR ✓' : 'HAZIR! <kbd>Space</kbd>';
-    btnO.innerHTML = me.ready ? 'HAZIR ✓' : 'HAZIR! <kbd>Space</kbd>';
+    btnC.innerHTML = me.ready ? t('hud_ready_done') : `${t('hud_ready')} <kbd>Space</kbd>`;
+    btnO.innerHTML = me.ready ? t('hud_ready_done') : `${t('hud_ready')} <kbd>Space</kbd>`;
   }
 
-  // Victory overlay & persistent match/win stat increment (ONLY at normal 90' full-time!)
+  // Victory overlay & persistent match/win/trophy stat increment (ONLY at normal full-time!)
   if (snap.phase === 'match_end' && !state.lastShownEnd) {
     state.lastShownEnd = true;
     const winTeam = snap.winnerTeam || 'draw';
-    if (winTeam === 'draw') {
-      $('end-title').textContent = 'BERABERE!';
+    const isTourn = Boolean(state.isTournamentMatch && state.tournament);
+    const isOnline = state.mode === 'online';
+
+    let outcome = null;
+    if (isTourn && !isOnline) {
+      outcome = recordPlayerMatchAndAdvance(state.tournament, {
+        playerScore: snap.score.blue,
+        oppScore: snap.score.red,
+        goldenGoal: Boolean(snap.goldenGoalWon),
+      });
+      state.tournLastOutcome = outcome;
+    }
+
+    const isChamp = Boolean(outcome?.isChampion);
+    if (isChamp && !state.tournChampionCelebrated) {
+      state.tournChampionCelebrated = true;
+      audio.playChampionFanfare();
+      renderer.spawnGoalConfetti(snap.pitch, 'blue');
+    }
+
+    if (isChamp) {
+      $('end-title').textContent = t('tourn_champion_title', { team: state.tournament?.config?.teamName || blueLabel });
+      $('end-title').style.color = '#f59f00';
+    } else if (winTeam === 'draw') {
+      $('end-title').textContent = t('end_draw');
       $('end-title').style.color = '#5b7290';
     } else {
-      const winLabel = winTeam === 'red' ? 'KIRMIZI' : 'MAVİ';
-      $('end-title').textContent = `${winLabel} KAZANDI!`;
+      const winLabel = winTeam === 'red' ? redLabel : blueLabel;
+      $('end-title').textContent = t('end_wins', { team: winLabel });
       $('end-title').style.color = winTeam === 'red' ? '#ff3b5c' : '#2589ff';
     }
-    $('end-score').textContent = `${snap.score.blue} — ${snap.score.red}`;
-    const isOnline = state.mode === 'online';
-    $('btn-end-rematch').textContent = isOnline
-      ? net.isHost
-        ? 'Rematch'
-        : 'Host bekleniyor…'
-      : 'Rematch';
-    $('btn-end-rematch').disabled = isOnline && !net.isHost;
+    $('end-score').textContent = `${snap.score.blue} — ${snap.score.red}${snap.goldenGoalWon ? ' (GG)' : ''}`;
+
+    const rematchBtn = $('btn-end-rematch');
+    const bracketBtn = $('btn-end-bracket');
     const lobbyBtn = $('btn-end-lobby');
-    if (lobbyBtn) {
-      lobbyBtn.classList.toggle('hidden', !isOnline);
-      lobbyBtn.disabled = isOnline && !net.isHost;
+    if (isTourn) {
+      rematchBtn?.classList.add('hidden');
+      lobbyBtn?.classList.add('hidden');
+      if (bracketBtn) {
+        bracketBtn.classList.remove('hidden');
+        bracketBtn.disabled = isOnline && !net.isHost;
+        bracketBtn.textContent = isOnline && !net.isHost ? t('end_waiting_host') : t('tourn_view_bracket');
+      }
+    } else {
+      bracketBtn?.classList.add('hidden');
+      if (rematchBtn) {
+        rematchBtn.classList.remove('hidden');
+        rematchBtn.textContent = isOnline ? (net.isHost ? t('end_rematch') : t('end_waiting_host')) : t('end_rematch');
+        rematchBtn.disabled = isOnline && !net.isHost;
+      }
+      if (lobbyBtn) {
+        lobbyBtn.classList.toggle('hidden', !isOnline);
+        lobbyBtn.disabled = isOnline && !net.isHost;
+      }
     }
     $('end-screen').classList.remove('hidden');
 
-    if (!state.matchStatRecorded && !state.auth.isGuest && state.auth.user?.uid && me) {
+    // Solo / normal match commits immediately; co-op tournament commits on tournament_match_result
+    if ((!isTourn || !isOnline) && !state.matchStatRecorded && !state.auth.isGuest && state.auth.user?.uid && me) {
       state.matchStatRecorded = true;
       state.matchCompletedNormally = true;
       const toCommit = {
         goals: state.pendingMatchStats.goals,
         assists: state.pendingMatchStats.assists,
         won: winTeam !== 'draw' && me.team === winTeam,
+        tournamentWon: isChamp,
       };
-      // Reset immediately so duplicate writes are impossible
       state.pendingMatchStats = { goals: 0, assists: 0 };
       commitCompletedMatchStats(state.auth.user.uid, toCommit);
     }
@@ -1062,8 +1225,8 @@ function updateHud(snap) {
 }
 
 // ==================== UI EVENT WIRING ====================
-['menu-size-pills', 'train-size-pills', 'online-size-pills'].forEach((gid) => {
-  $(gid).querySelectorAll('.pill-btn').forEach((btn) => {
+['train-size-pills', 'online-size-pills'].forEach((gid) => {
+  $(gid)?.querySelectorAll('.pill-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       audio.unlock();
       audio.playButton();
@@ -1079,7 +1242,7 @@ $('lobby-size-pills').querySelectorAll('.pill-btn').forEach((btn) => {
   });
 });
 
-['menu-arena-pills', 'train-arena-pills', 'online-arena-pills'].forEach((gid) => {
+['train-arena-pills', 'online-arena-pills'].forEach((gid) => {
   const group = $(gid);
   if (!group) return;
   group.querySelectorAll('.pill-btn').forEach((btn) => {
@@ -1103,11 +1266,6 @@ $('lobby-fill-bots').addEventListener('change', (e) => {
   net.setLobbyConfig({ fillBots: e.target.checked });
 });
 
-$('btn-menu-gfx').addEventListener('click', () => {
-  audio.unlock();
-  audio.playButton();
-  applyGraphicsMode(renderer.graphicsMode === 'high' ? 'low' : 'high');
-});
 $('btn-hud-gfx').addEventListener('click', () => {
   audio.playButton();
   applyGraphicsMode(renderer.graphicsMode === 'high' ? 'low' : 'high');
@@ -1130,10 +1288,10 @@ $('btn-copy-invite').addEventListener('click', async () => {
     ta.remove();
   }
   const btn = $('btn-copy-invite');
-  btn.textContent = 'Copied! ✓';
+  btn.textContent = t('btn_copied');
   btn.classList.add('copied');
   setTimeout(() => {
-    btn.textContent = '🔗 Copy Invite Link';
+    btn.textContent = t('btn_copy_invite');
     btn.classList.remove('copied');
   }, 1800);
 });
@@ -1213,7 +1371,11 @@ $('btn-lobby-leave').addEventListener('click', () => {
 $('btn-lobby-start').addEventListener('click', () => {
   audio.playButton();
   tryEnterMobileFullscreen();
-  net.startMatch();
+  if (state.lobby?.roomMode === 'tournament') {
+    net.startTournament();
+  } else {
+    net.startMatch();
+  }
 });
 
 document.querySelectorAll('.action-btn[data-action]').forEach((btn) => {
@@ -1245,10 +1407,8 @@ $('btn-fullscreen')?.addEventListener('click', () => {
 });
 
 $('btn-mute').addEventListener('click', () => {
-  const muted = audio.toggleMute();
-  const btn = $('btn-mute');
-  btn.textContent = muted ? '🔇 Sessiz' : '🔊 Ses';
-  btn.classList.toggle('is-muted', muted);
+  audio.toggleMute();
+  updateAudioControlsUI();
 });
 
 $('btn-exit-match').addEventListener('click', () => {
@@ -1260,6 +1420,8 @@ $('btn-exit-match').addEventListener('click', () => {
   // Early quit: discard pending stats completely (zero Firestore writes!)
   state.pendingMatchStats = { goals: 0, assists: 0 };
   state.matchCompletedNormally = false;
+  state.isTournamentMatch = false;
+  state.tournament = null;
   state.sim = null;
   state.pingMs = null;
   resetTeamKitTheme();
@@ -1280,6 +1442,19 @@ $('btn-end-rematch').addEventListener('click', () => {
     openTrainingKitPicker();
   }
 });
+$('btn-end-bracket')?.addEventListener('click', () => {
+  audio.playButton();
+  $('end-screen').classList.add('hidden');
+  if (state.mode === 'online') {
+    if (net.isHost) net.openTournamentBracket();
+  } else if (state.tournament) {
+    state.sim = null;
+    state.isTournamentMatch = false;
+    resetTeamKitTheme();
+    renderTournamentBracket();
+    showScreen('tournament-bracket');
+  }
+});
 $('btn-end-lobby')?.addEventListener('click', () => {
   audio.playButton();
   if (state.mode === 'online' && net.isHost) {
@@ -1290,6 +1465,8 @@ $('btn-end-menu').addEventListener('click', () => {
   audio.playButton();
   if (state.mode === 'online') net.leaveRoom();
   state.sim = null;
+  state.isTournamentMatch = false;
+  state.tournament = null;
   state.pingMs = null;
   resetTeamKitTheme();
   refreshUserProfile();
@@ -1298,6 +1475,7 @@ $('btn-end-menu').addEventListener('click', () => {
 
 function startTrainingMatch() {
   state.mode = 'training';
+  state.isTournamentMatch = false;
   state.pingMs = null;
   state.pendingMatchStats = { goals: 0, assists: 0 };
   state.matchCompletedNormally = false;
@@ -1384,8 +1562,432 @@ function loop(now) {
   }
 }
 
+// ==================== SETTINGS MODAL (TR/EN + VOLUME) ====================
+function refreshLanguageUI() {
+  applyDomTranslations();
+  $('btn-lang-tr')?.classList.toggle('active', getLang() === 'tr');
+  $('btn-lang-en')?.classList.toggle('active', getLang() === 'en');
+  applyGraphicsMode(renderer.graphicsMode);
+  updateFullscreenButton();
+  updateAudioControlsUI();
+  updateStrikeWidgetUI(input.hitX || 0, input.hitY || 0);
+  syncAccountUI();
+  if (state.lobby) renderLobby();
+  if (state.tournament) renderTournamentBracket();
+  if (!$('character-modal')?.classList.contains('hidden')) renderCharControls();
+  if (!$('kit-vote-screen')?.classList.contains('hidden')) renderKitVoteCards();
+}
+
+function openSettingsModal() {
+  audio.unlock();
+  audio.playButton();
+  $('btn-lang-tr')?.classList.toggle('active', getLang() === 'tr');
+  $('btn-lang-en')?.classList.toggle('active', getLang() === 'en');
+  updateAudioControlsUI();
+  $('settings-modal')?.classList.remove('hidden');
+}
+
+function closeSettingsModal() {
+  $('settings-modal')?.classList.add('hidden');
+}
+
+$('btn-open-settings')?.addEventListener('click', openSettingsModal);
+$('btn-settings-close')?.addEventListener('click', () => { audio.playButton(); closeSettingsModal(); });
+$('btn-settings-done')?.addEventListener('click', () => { audio.playButton(); closeSettingsModal(); });
+
+$('btn-lang-tr')?.addEventListener('click', () => {
+  setLang('tr');
+  audio.playButton();
+  refreshLanguageUI();
+});
+$('btn-lang-en')?.addEventListener('click', () => {
+  setLang('en');
+  audio.playButton();
+  refreshLanguageUI();
+});
+
+$('settings-volume-slider')?.addEventListener('input', (e) => {
+  audio.unlock();
+  const vol = Math.max(0, Math.min(1, Number(e.target.value) / 100));
+  audio.setVolume(vol);
+  updateAudioControlsUI();
+});
+$('btn-settings-mute')?.addEventListener('click', () => {
+  audio.toggleMute();
+  audio.playButton();
+  updateAudioControlsUI();
+});
+
+// ==================== 16-TEAM KNOCKOUT TOURNAMENT UI ("SON 16") ====================
+function renderTournamentKitPicker() {
+  const wrap = $('tourn-kit-pills');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  for (const kitId of KIT_ORDER) {
+    const kit = TEAM_KITS[kitId];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `tourn-kit-btn${state.tournKitId === kitId ? ' active' : ''}`;
+    btn.innerHTML = `
+      <span class="tourn-kit-swatch" style="background:linear-gradient(135deg, ${kit.primary} 50%, ${kit.secondary} 50%);"></span>
+      <span class="tourn-kit-name">${kit.name.split(' - ')[0]}</span>
+    `;
+    btn.addEventListener('click', () => {
+      audio.playButton();
+      state.tournKitId = kitId;
+      renderTournamentKitPicker();
+    });
+    wrap.appendChild(btn);
+  }
+}
+
+function syncTournamentSetupUI() {
+  $('tourn-play-mode')?.querySelectorAll('.toggle-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tmode === state.tournPlayMode);
+  });
+  $('tourn-size-pills')?.querySelectorAll('.pill-btn').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.size) === state.tournTeamSize);
+  });
+  $('tourn-arena-pills')?.querySelectorAll('.pill-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.arena === state.tournArenaMode);
+  });
+  $('tourn-coop-join-box')?.classList.toggle('hidden', state.tournPlayMode !== 'coop');
+  const startBtn = $('btn-tourn-setup-start');
+  if (startBtn) {
+    startBtn.textContent = state.tournPlayMode === 'coop' ? t('tourn_start_coop') : t('tourn_start_solo');
+  }
+  renderTournamentKitPicker();
+}
+
+function openTournamentSetup() {
+  audio.unlock();
+  audio.playButton();
+  $('tourn-error')?.classList.add('hidden');
+  const nameInput = $('tourn-team-name');
+  if (nameInput && !nameInput.value.trim()) {
+    nameInput.value = state.auth.displayName || 'FC Striker';
+  }
+  syncTournamentSetupUI();
+  showScreen('tournament-setup');
+}
+
+function launchTournamentRoundMatch() {
+  if (!state.tournament || state.tournament.status !== 'active') return;
+  const setup = getMatchSetupForCurrentRound(state.tournament);
+  if (!setup) return;
+
+  state.mode = 'training';
+  state.isTournamentMatch = true;
+  state.pingMs = null;
+  state.pendingMatchStats = { goals: 0, assists: 0 };
+  state.matchCompletedNormally = false;
+  state.matchStatRecorded = false;
+  state.lastGoalEventKey = '';
+  state.autBannerUntil = 0;
+  state.tournChampionCelebrated = false;
+  state.teamKits = { ...setup.teamKits };
+  applyTeamKitTheme(state.teamKits);
+  renderer.clearPlayerMeshes();
+
+  state.sim = new MatchSimulation({
+    teamSize: setup.teamSize,
+    arena: setup.arena,
+    teamKits: state.teamKits,
+    humanTeam: 'blue',
+    humanRole: 'outfield',
+    humanName: state.auth.displayName || 'YOU',
+    humanUid: !state.auth.isGuest ? state.auth.user?.uid || null : null,
+    humanAppearance: state.appearance,
+    isKnockout: true,
+    aiDifficulty: setup.aiDifficulty,
+    blueTeamName: setup.playerTeam.name,
+    redTeamName: setup.opponentTeam.name,
+  });
+  state.localPlayerId = state.sim.humanId;
+  state.lastCountdownInt = null;
+  state.lastShownEnd = false;
+  input.resetTurn();
+  updateStrikeWidgetUI(0, 0);
+  tryLockMobileLandscape();
+  tryEnterMobileFullscreen();
+  showScreen('match');
+  audio.playWhistle();
+}
+
+function renderBracketMatchCard(tourn, match, isActive = false) {
+  const el = document.createElement('div');
+  const hasPlayer = match.teamA === tourn.playerTeamId || match.teamB === tourn.playerTeamId;
+  el.className = `bk-match${hasPlayer ? ' is-player-match' : ''}${isActive ? ' is-active-match' : ''}`;
+
+  const renderRow = (teamId, score, isWinner, isLoser) => {
+    const team = getTeamById(tourn, teamId);
+    const isPlayer = teamId === tourn.playerTeamId;
+    const row = document.createElement('div');
+    row.className = `bk-team${isPlayer ? ' is-player-team' : ''}${isWinner ? ' is-winner' : ''}${isLoser ? ' is-loser' : ''}`;
+    if (!team) {
+      row.innerHTML = `
+        <span class="bk-crest" style="background:rgba(255,255,255,0.16);color:#94a3b8;">?</span>
+        <span class="bk-name">${t('tourn_tbd')}</span>
+        <span class="bk-score"></span>
+      `;
+      return row;
+    }
+    const textInk = team.crestBg.toLowerCase() === '#f8fafc' || team.crestBg.toLowerCase() === '#f5c518' || team.crestBg.toLowerCase() === '#eab308' ? '#111827' : '#ffffff';
+    const scoreTxt = match.played && score !== null ? `${score}${match.goldenGoal && isWinner ? '<span class="bk-gg-tag">GG</span>' : ''}` : '';
+    row.innerHTML = `
+      <span class="bk-crest" style="background:${team.crestBg};border-color:${team.crestAccent};color:${textInk};">${team.code.slice(0, 3)}</span>
+      <span class="bk-name" title="${team.name}">${team.name}</span>
+      <span class="bk-score">${scoreTxt}</span>
+    `;
+    return row;
+  };
+
+  const wA = Boolean(match.played && match.winnerId === match.teamA);
+  const wB = Boolean(match.played && match.winnerId === match.teamB);
+  el.appendChild(renderRow(match.teamA, match.scoreA, wA, Boolean(match.played && !wA)));
+  el.appendChild(renderRow(match.teamB, match.scoreB, wB, Boolean(match.played && !wB)));
+  return el;
+}
+
+function renderTournamentBracket() {
+  const tourn = state.tournament;
+  const board = $('tourn-bracket-board');
+  const shell = $('tourn-bracket-card');
+  if (!tourn || !board || !shell) return;
+
+  const isCoop = Boolean(tourn.config?.isCoop);
+  const isHost = !isCoop || net.isHost;
+  const curRoundKey = ROUND_KEYS[Math.min(3, tourn.currentRound)] || 'final';
+  const curArenaId = tourn.roundArenas?.[Math.min(3, tourn.currentRound)] || 'sokak';
+  const curMatch = getPlayerCurrentMatch(tourn);
+
+  shell.classList.toggle('is-champion', tourn.status === 'champion');
+  const metaEl = $('tourn-meta-pill');
+  if (metaEl) {
+    metaEl.textContent = t('tourn_club_meta', {
+      team: tourn.config.teamName,
+      arena: t(`arena_${sanitizeArenaId(curArenaId)}`),
+      size: `${tourn.config.teamSize}v${tourn.config.teamSize}`,
+    });
+  }
+  const titleEl = $('tourn-round-title');
+  if (titleEl) {
+    titleEl.textContent =
+      tourn.status === 'champion'
+        ? t('tourn_round_final')
+        : t(`tourn_round_${curRoundKey}`);
+  }
+
+  const banner = $('tourn-banner-summary');
+  if (banner) {
+    if (tourn.status === 'champion') {
+      banner.textContent = t('tourn_champion_title', { team: tourn.config.teamName });
+      banner.className = 'bracket-summary-banner is-champion';
+    } else if (tourn.status === 'eliminated') {
+      const elimKey = ROUND_KEYS[tourn.eliminatedRound ?? 0] || 'r16';
+      banner.textContent = t('tourn_eliminated_title', { round: t(`tourn_round_${elimKey}`) });
+      banner.className = 'bracket-summary-banner is-eliminated';
+    } else if (state.tournLastOutcome?.advanced) {
+      banner.textContent = t('tourn_round_complete', { round: t(`tourn_round_${curRoundKey}`) });
+      banner.className = 'bracket-summary-banner';
+    } else {
+      banner.classList.add('hidden');
+    }
+  }
+
+  // Build symmetric 7-column layout matching EURO/UCL bracket reference
+  board.innerHTML = '';
+  const makeCol = (cls, roundIdx, matchIndices, labelKey) => {
+    const col = document.createElement('div');
+    col.className = `bk-col ${cls}`;
+    const tag = document.createElement('div');
+    tag.className = 'bk-col-tag';
+    tag.textContent = t(labelKey);
+    col.appendChild(tag);
+    for (const mi of matchIndices) {
+      const m = tourn.rounds[roundIdx][mi];
+      const active = Boolean(curMatch && curMatch.id === m.id);
+      col.appendChild(renderBracketMatchCard(tourn, m, active));
+    }
+    return col;
+  };
+
+  board.appendChild(makeCol('side-left', 0, [0, 1, 2, 3], 'tourn_round_r16'));
+  board.appendChild(makeCol('side-left', 1, [0, 1], 'tourn_round_qf'));
+  board.appendChild(makeCol('side-left', 2, [0], 'tourn_round_sf'));
+
+  // Center Trophy + Final Pedestal
+  const center = document.createElement('div');
+  center.className = 'bk-center-col';
+  const pedestal = document.createElement('div');
+  pedestal.className = 'bracket-trophy-pedestal';
+  pedestal.innerHTML = `
+    <div class="bracket-trophy-svg" aria-hidden="true">🏆</div>
+    <div class="bracket-final-label">${t('tourn_final_badge')}</div>
+  `;
+  const finalMatch = tourn.rounds[3][0];
+  const finalCard = renderBracketMatchCard(tourn, finalMatch, Boolean(curMatch && curMatch.id === finalMatch.id));
+  finalCard.classList.add('bracket-final-card');
+  pedestal.appendChild(finalCard);
+  if (finalMatch.played && finalMatch.winnerId) {
+    const champ = getTeamById(tourn, finalMatch.winnerId);
+    if (champ) {
+      const pill = document.createElement('div');
+      pill.className = 'bracket-champion-pill';
+      pill.textContent = `👑 ${champ.name}`;
+      pedestal.appendChild(pill);
+    }
+  }
+  center.appendChild(pedestal);
+  board.appendChild(center);
+
+  board.appendChild(makeCol('side-right', 2, [1], 'tourn_round_sf'));
+  board.appendChild(makeCol('side-right', 1, [2, 3], 'tourn_round_qf'));
+  board.appendChild(makeCol('side-right', 0, [4, 5, 6, 7], 'tourn_round_r16'));
+
+  // Footer controls
+  const nextBtn = $('btn-tourn-next-match');
+  const newBtn = $('btn-tourn-new');
+  const waitBadge = $('tourn-waiting-host');
+  if (tourn.status === 'active') {
+    newBtn?.classList.add('hidden');
+    if (isHost) {
+      nextBtn?.classList.remove('hidden');
+      waitBadge?.classList.add('hidden');
+    } else {
+      nextBtn?.classList.add('hidden');
+      waitBadge?.classList.remove('hidden');
+    }
+  } else {
+    nextBtn?.classList.add('hidden');
+    waitBadge?.classList.add('hidden');
+    newBtn?.classList.remove('hidden');
+  }
+}
+
+$('btn-open-tournament')?.addEventListener('click', openTournamentSetup);
+$('btn-tourn-setup-back')?.addEventListener('click', () => {
+  audio.playButton();
+  showScreen('menu');
+});
+$('tourn-play-mode')?.querySelectorAll('.toggle-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    audio.playButton();
+    state.tournPlayMode = btn.dataset.tmode === 'coop' ? 'coop' : 'solo';
+    syncTournamentSetupUI();
+  });
+});
+$('tourn-size-pills')?.querySelectorAll('.pill-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    audio.playButton();
+    state.tournTeamSize = Number(btn.dataset.size) || 3;
+    syncTournamentSetupUI();
+  });
+});
+$('tourn-arena-pills')?.querySelectorAll('.pill-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    audio.playButton();
+    state.tournArenaMode = btn.dataset.arena || 'random';
+    syncTournamentSetupUI();
+  });
+});
+$('btn-tourn-join-code')?.addEventListener('click', () => {
+  audio.playButton();
+  const code = ($('tourn-join-code-input')?.value || '').trim().toUpperCase();
+  const errEl = $('tourn-error');
+  if (!code || code.length !== 4) {
+    if (errEl) {
+      errEl.textContent = '4 haneli oda kodu girin.';
+      errEl.classList.remove('hidden');
+    }
+    return;
+  }
+  errEl?.classList.add('hidden');
+  const name = state.auth.displayName || $('player-name-input')?.value.trim() || 'Friend';
+  net.joinRoom(code, name, getLocalProfileMeta());
+});
+$('btn-tourn-setup-start')?.addEventListener('click', () => {
+  audio.unlock();
+  audio.playButton();
+  const teamName = ($('tourn-team-name')?.value || '').trim().slice(0, 18) || state.auth.displayName || 'FC Striker';
+  if (state.tournPlayMode === 'coop') {
+    const hostName = state.auth.displayName || $('player-name-input')?.value.trim() || 'Host';
+    net.createRoom(hostName, state.tournTeamSize, state.tournArenaMode === 'random' ? 'sokak' : state.tournArenaMode, {
+      ...getLocalProfileMeta(),
+      roomMode: 'tournament',
+      tournamentConfig: {
+        teamName,
+        kitId: state.tournKitId,
+        arenaMode: state.tournArenaMode,
+        teamSize: state.tournTeamSize,
+      },
+    });
+    return;
+  }
+  state.tournament = createTournament({
+    teamName,
+    kitId: state.tournKitId,
+    teamSize: state.tournTeamSize,
+    arenaMode: state.tournArenaMode,
+    isCoop: false,
+  });
+  state.tournLastOutcome = null;
+  state.tournChampionCelebrated = false;
+  renderTournamentBracket();
+  showScreen('tournament-bracket');
+});
+$('btn-tourn-next-match')?.addEventListener('click', () => {
+  audio.playButton();
+  if (state.tournament?.config?.isCoop) {
+    if (net.isHost) net.startTournamentMatch();
+  } else {
+    launchTournamentRoundMatch();
+  }
+});
+$('btn-tourn-new')?.addEventListener('click', () => {
+  audio.playButton();
+  if (state.tournament?.config?.isCoop) {
+    net.leaveRoom();
+  }
+  state.tournament = null;
+  state.tournLastOutcome = null;
+  openTournamentSetup();
+});
+$('btn-tourn-home')?.addEventListener('click', () => {
+  audio.playButton();
+  if (state.tournament?.config?.isCoop || state.mode === 'online') {
+    net.leaveRoom();
+  }
+  state.tournament = null;
+  state.tournLastOutcome = null;
+  state.sim = null;
+  state.isTournamentMatch = false;
+  resetTeamKitTheme();
+  refreshUserProfile();
+  showScreen('menu');
+});
+
+// ==================== AUTO-CYCLING 3D BACKGROUND ARENAS ====================
+const MENU_ARENA_CYCLE = ['sokak', 'halisaha', 'orman'];
+const bgFadeEl = $('bg-arena-fade');
+setInterval(() => {
+  if (state.screen === 'match') return;
+  if (!$('character-modal')?.classList.contains('hidden')) return;
+  if (!menuPreviewSim) return;
+  state.bgArenaIndex = (state.bgArenaIndex + 1) % MENU_ARENA_CYCLE.length;
+  const nextArena = MENU_ARENA_CYCLE[state.bgArenaIndex];
+  if (bgFadeEl) bgFadeEl.classList.add('is-fading');
+  setTimeout(() => {
+    if (menuPreviewSim) menuPreviewSim.arena = nextArena;
+    setTimeout(() => {
+      if (bgFadeEl) bgFadeEl.classList.remove('is-fading');
+    }, 90);
+  }, 220);
+}, 11000);
+
 syncSizePills(3);
 syncArenaPills(DEFAULT_ARENA);
+refreshLanguageUI();
 showScreen('auth-loading');
 requestAnimationFrame(loop);
 
@@ -1448,12 +2050,13 @@ function resetTeamKitTheme() {
 
 function syncAccountUI() {
   const { status, isGuest, displayName, profile } = state.auth;
-  const labelName = displayName || (isGuest ? 'Misafir' : '—');
-  const badgeText = isGuest ? 'Misafir' : 'Google';
+  const labelName = displayName || (isGuest ? t('badge_guest') : '—');
+  const badgeText = isGuest ? t('badge_guest') : t('badge_google');
   const badgeClass = `account-badge ${isGuest ? 'guest' : 'google'}`;
   const goals = !isGuest && profile?.stats ? Number(profile.stats.goals) || 0 : 0;
   const assists = !isGuest && profile?.stats ? Number(profile.stats.assists) || 0 : 0;
-  const statsText = `⚽ G: ${goals} • 🎯 A: ${assists}`;
+  const trophies = !isGuest && profile?.stats ? Number(profile.stats.tournamentsWon) || 0 : 0;
+  const statsText = `⚽ G: ${goals} • 🎯 A: ${assists} • 🏆 ${trophies}`;
 
   if (!isGuest && profile?.appearance) {
     state.appearance = sanitizeAppearance(profile.appearance);
@@ -1601,7 +2204,7 @@ $('username-form')?.addEventListener('submit', async (e) => {
   state.pendingInviteCode = code;
   const banner = $('login-invite-banner');
   if (banner) {
-    banner.textContent = `🔗 "${code}" odasına katılmak için giriş yapın`;
+    banner.textContent = t('auth_invite_code', { code });
     banner.classList.remove('hidden');
   }
 })();
@@ -1885,7 +2488,7 @@ function renderKitVoteCards() {
           <span style="background:${kit.primary};"></span>
           <span style="background:${kit.secondary};"></span>
         </div>
-        ${state.kitVoteMode === 'online' ? `<span class="kit-vote-badge">${vCount} oy</span>` : ''}
+        ${state.kitVoteMode === 'online' ? `<span class="kit-vote-badge">${t('kit_votes_count', { n: vCount })}</span>` : ''}
       </div>
       <div class="kit-card-name">${kit.name}</div>
       ${state.kitVoteMode === 'online' ? `<div class="kit-voters-line">${voterNames.join(', ')}</div>` : ''}
@@ -1928,7 +2531,8 @@ function openTrainingKitPicker() {
   state.kitVoteMyTeam = state.trainTeam;
   state.kitVoteCounts = null;
   state.kitVoteSelected = sanitizeKitId(state.kitVoteSelected, DEFAULT_TEAM_KITS[state.trainTeam]);
-  $('kit-vote-sub').textContent = 'Takımının formasını seç — rakip otomatik zıt renk giyer';
+  const kitPrevText = $('kit-vote-sub');
+  if (kitPrevText) kitPrevText.textContent = t('kit_sub_train');
   $('kit-vote-timer').classList.add('hidden');
   $('btn-kit-back').classList.remove('hidden');
   $('btn-kit-start').classList.remove('hidden');
@@ -1945,7 +2549,7 @@ function openOnlineKitVoting(durationSec, counts, myTeam, votes = {}) {
   state.kitVoteMap = votes || {};
   state.kitVoteSelected = sanitizeKitId(state.kitVoteSelected, DEFAULT_TEAM_KITS[state.kitVoteMyTeam]);
   state.kitVoteEndAt = Date.now() + durationSec * 1000;
-  $('kit-vote-sub').textContent = 'Kendi takımın için oy ver! Çakışmalar otomatik çözülür.';
+  $('kit-vote-sub').textContent = t('kit_sub_online');
   const timerEl = $('kit-vote-timer');
   timerEl.textContent = `${durationSec}s`;
   timerEl.classList.remove('hidden');
@@ -1984,7 +2588,7 @@ function renderLeaderboardRows(rows, category) {
   listEl.innerHTML = '';
 
   if (!rows || rows.length === 0) {
-    statusEl.textContent = 'Henüz sıralamada oyuncu yok. İlk maçı bitir ve zirveye çık!';
+    statusEl.textContent = t('lb_empty');
     statusEl.classList.remove('hidden');
     return;
   }
@@ -2001,7 +2605,7 @@ function renderLeaderboardRows(rows, category) {
     const secVal = category === 'assists' ? `⚽ ${row.goals}` : `🎯 ${row.assists}`;
     el.innerHTML = `
       <div class="lb-rank">${rankBadge}</div>
-      <div class="lb-name">${row.username}${isMe ? ' (Sen)' : ''}</div>
+      <div class="lb-name">${row.username}${isMe ? t('lb_you_suffix') : ''}</div>
       <div class="lb-metrics">
         <span class="lb-stat-main">${mainVal}</span>
         <span class="lb-stat-sub">${secVal}</span>
@@ -2020,7 +2624,7 @@ async function loadLeaderboardTab(category) {
   const listEl = $('lb-list');
   if (listEl) listEl.innerHTML = '';
   if (statusEl) {
-    statusEl.textContent = 'Yükleniyor…';
+    statusEl.textContent = t('lb_loading');
     statusEl.classList.remove('hidden');
   }
   const res = await fetchLeaderboard(activeLbTab);

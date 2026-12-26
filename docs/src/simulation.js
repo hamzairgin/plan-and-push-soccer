@@ -86,6 +86,12 @@ export class MatchSimulation {
     this.half = 1;
     this.sidesSwapped = false;
     this.halftimeTriggered = false;
+    this.isKnockout = Boolean(options.isKnockout);
+    this.aiDifficulty = clamp(Number(options.aiDifficulty) || 1.0, 0.75, 1.35);
+    this.blueTeamName = options.blueTeamName || null;
+    this.redTeamName = options.redTeamName || null;
+    this.isGoldenGoal = false;
+    this.goldenGoalWon = false;
     this.score = { blue: 0, red: 0 };
     this.kickoffTeam = 'blue';
     this.lastScorerTeam = null;
@@ -426,6 +432,11 @@ export class MatchSimulation {
       matchClockSec: Math.round(this.matchClockSec * 100) / 100,
       half: this.half,
       sidesSwapped: this.sidesSwapped,
+      isKnockout: this.isKnockout,
+      isGoldenGoal: this.isGoldenGoal,
+      goldenGoalWon: this.goldenGoalWon,
+      blueTeamName: this.blueTeamName,
+      redTeamName: this.redTeamName,
       score: { ...this.score },
       lastScorerTeam: this.lastScorerTeam,
       winnerTeam: this.winnerTeam,
@@ -598,11 +609,13 @@ export class MatchSimulation {
 
     // Advance 90-minute soccer clock (180 real seconds = 90') during active play
     if (this.phase === 'plan' || this.phase === 'push') {
-      this.matchClockSec = Math.min(TIMINGS.MATCH_REAL_DURATION, this.matchClockSec + dt);
+      if (!this.isGoldenGoal) {
+        this.matchClockSec = Math.min(TIMINGS.MATCH_REAL_DURATION, this.matchClockSec + dt);
+      }
       this._updateGoalkeepers(dt);
     }
 
-    if (!this.isClientReplica && (this.phase === 'plan' || this.phase === 'push')) {
+    if (!this.isClientReplica && !this.isGoldenGoal && (this.phase === 'plan' || this.phase === 'push')) {
       if (this.matchClockSec >= TIMINGS.MATCH_REAL_DURATION) {
         this._finishMatch();
         return;
@@ -644,9 +657,11 @@ export class MatchSimulation {
       this.phaseTimer = Math.max(0, this.phaseTimer - dt);
       this._updateGoalCelebrationBall(dt);
       if (!this.isClientReplica && this.phaseTimer <= 0) {
-        if (this.matchClockSec >= TIMINGS.MATCH_REAL_DURATION) {
+        if (this.isGoldenGoal && this.goldenGoalWon) {
           this._finishMatch();
-        } else if (!this.halftimeTriggered && this.matchClockSec >= TIMINGS.HALFTIME_REAL_SEC) {
+        } else if (!this.isGoldenGoal && this.matchClockSec >= TIMINGS.MATCH_REAL_DURATION) {
+          this._finishMatch();
+        } else if (!this.isGoldenGoal && !this.halftimeTriggered && this.matchClockSec >= TIMINGS.HALFTIME_REAL_SEC) {
           this._triggerHalftime();
         } else {
           const nextKickoff = this.lastScorerTeam === 'blue' ? 'red' : 'blue';
@@ -660,7 +675,39 @@ export class MatchSimulation {
         this.turnNumber += 1;
         this._setupKickoff('red');
       }
+    } else if (this.phase === 'golden_goal_intro') {
+      this.phaseTimer = Math.max(0, this.phaseTimer - dt);
+      if (!this.isClientReplica && this.phaseTimer <= 0) {
+        this.turnNumber += 1;
+        this._setupKickoff('blue');
+      }
     }
+  }
+
+  _startGoldenGoal() {
+    this.isGoldenGoal = true;
+    this.goldenGoalWon = false;
+    this.matchClockSec = TIMINGS.MATCH_REAL_DURATION;
+    this.phase = 'golden_goal_intro';
+    this.phaseDuration = TIMINGS.GOLDEN_GOAL_BANNER_DURATION || 2.4;
+    this.phaseTimer = TIMINGS.GOLDEN_GOAL_BANNER_DURATION || 2.4;
+    this.phaseElapsed = 0;
+    for (const p of this.players) {
+      p.plan = null;
+      p.firstTimeShot = null;
+      p.curveActive = false;
+      p.curveTable = null;
+      p.curveDist = 0;
+      p.vx = 0;
+      p.vz = 0;
+    }
+    this.ball.curveActive = false;
+    this.ball.ownerId = null;
+    this.ball.vx = 0;
+    this.ball.vz = 0;
+    this.ball.vy = 0;
+    this.ball.trail = [];
+    this._emit('golden_goal_start', {});
   }
 
   _triggerHalftime() {
@@ -694,6 +741,11 @@ export class MatchSimulation {
   }
 
   _finishMatch() {
+    // Knockout tiebreaker: tied at 90' -> Golden Goal sudden-death overtime (no draws!)
+    if (this.isKnockout && this.score.blue === this.score.red && !this.isGoldenGoal) {
+      this._startGoldenGoal();
+      return;
+    }
     this.matchClockSec = TIMINGS.MATCH_REAL_DURATION;
     this.phase = 'match_end';
     this.phaseTimer = 0;
@@ -714,7 +766,11 @@ export class MatchSimulation {
       p.vx = 0;
       p.vz = 0;
     }
-    this._emit('match_end', { winner: this.winnerTeam, score: { ...this.score } });
+    this._emit('match_end', {
+      winner: this.winnerTeam,
+      score: { ...this.score },
+      goldenGoal: this.goldenGoalWon,
+    });
   }
 
   _startPlanPhase() {
@@ -889,7 +945,9 @@ export class MatchSimulation {
       // Bot GK predicts horizontal (x, z) intercept regardless of ball.y/vy (aerial/lofted shots!)
       // and tracks incoming shots across the full curved arc for BOTH left & right goals.
       if (gk.isBot) {
-        const dBall = this._getDelayedBall(PHYSICS.GK_AI_REACTION_DELAY);
+        const oppScale = gk.team === 'red' ? clamp(this.aiDifficulty, 0.85, 1.3) : 1.0;
+        const gkDelay = PHYSICS.GK_AI_REACTION_DELAY / oppScale;
+        const dBall = this._getDelayedBall(gkDelay);
         const headingToward =
           (defendSign < 0 && dBall.vx < -1.2) ||
           (defendSign > 0 && dBall.vx > 1.2);
@@ -917,10 +975,10 @@ export class MatchSimulation {
                 }
               }
             }
-            predictedZ += Math.sin(this.simTime * 2.9 + (gk.team === 'blue' ? 0 : 1.7)) * 0.14;
+            predictedZ += Math.sin(this.simTime * 2.9 + (gk.team === 'blue' ? 0 : 1.7)) * (0.14 / oppScale);
             targetZ = clamp(predictedZ, -maxZ, maxZ);
             if (
-              Math.abs(dBall.vx) > 7.5 &&
+              Math.abs(dBall.vx) > 7.5 / Math.sqrt(oppScale) &&
               Math.abs(targetZ - gk.z) > 0.75 &&
               timeToGoal < 0.72 &&
               gk.gkDiveCooldown <= 0 &&
@@ -1625,10 +1683,15 @@ export class MatchSimulation {
         ? pt
         : null;
 
+    if (this.isGoldenGoal) {
+      this.goldenGoalWon = true;
+    }
+
     this._emit('goal', {
       team: scoringTeam,
       score: { ...this.score },
       isOwnGoal,
+      goldenGoal: this.isGoldenGoal,
       scorerId: scorer ? scorer.playerId : null,
       scorerName: scorer ? scorer.name : null,
       scorerUid: scorer ? scorer.uid : null,
@@ -2236,9 +2299,11 @@ export class MatchSimulation {
       goalAngleDeg >= 22.0;
 
     if (canAttemptShot) {
+      const oppScale = bot.team === 'red' ? clamp(this.aiDifficulty, 0.85, 1.3) : 1.0;
+      const cornerSpread = oppScale >= 1.15 ? 0.78 : 0.72;
       const targetZs = [
-        -this.pitch.goalHalfW * 0.72,
-        this.pitch.goalHalfW * 0.72,
+        -this.pitch.goalHalfW * cornerSpread,
+        this.pitch.goalHalfW * cornerSpread,
         oppGk && oppGk.z > 0 ? -this.pitch.goalHalfW * 0.56 : this.pitch.goalHalfW * 0.56,
       ];
       // Realistic (hitX, hitY) contact points: straight, subtle curl, driven low, or lofted chip
@@ -2292,7 +2357,7 @@ export class MatchSimulation {
             (goalAngleDeg - 22) * 0.08 -
             distToGoal * 0.14 +
             (hy > 0.3 ? 0.25 : 0) +
-            Math.random() * 0.35;
+            Math.random() * (0.35 / oppScale);
           if (score > bestScore) {
             bestScore = score;
             bestShot = plan;
@@ -2623,6 +2688,11 @@ export class MatchSimulation {
       half: this.half,
       sidesSwapped: this.sidesSwapped,
       halftimeTriggered: this.halftimeTriggered,
+      isKnockout: this.isKnockout,
+      isGoldenGoal: this.isGoldenGoal,
+      goldenGoalWon: this.goldenGoalWon,
+      blueTeamName: this.blueTeamName,
+      redTeamName: this.redTeamName,
       score: { ...this.score },
       lastScorerTeam: this.lastScorerTeam,
       winnerTeam: this.winnerTeam,
@@ -2642,6 +2712,11 @@ export class MatchSimulation {
     if (sync.half !== undefined) this.half = sync.half;
     if (sync.sidesSwapped !== undefined) this.sidesSwapped = Boolean(sync.sidesSwapped);
     if (sync.halftimeTriggered !== undefined) this.halftimeTriggered = Boolean(sync.halftimeTriggered);
+    if (sync.isKnockout !== undefined) this.isKnockout = Boolean(sync.isKnockout);
+    if (sync.isGoldenGoal !== undefined) this.isGoldenGoal = Boolean(sync.isGoldenGoal);
+    if (sync.goldenGoalWon !== undefined) this.goldenGoalWon = Boolean(sync.goldenGoalWon);
+    if (sync.blueTeamName !== undefined) this.blueTeamName = sync.blueTeamName;
+    if (sync.redTeamName !== undefined) this.redTeamName = sync.redTeamName;
     this.score = { ...sync.score };
     this.lastScorerTeam = sync.lastScorerTeam;
     this.winnerTeam = sync.winnerTeam;

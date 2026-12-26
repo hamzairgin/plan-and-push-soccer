@@ -148,6 +148,7 @@ function buildDefaultProfile(uid, username, usernameLower, photoURL = null) {
       goals: 0,
       assists: 0,
       saves: 0,
+      tournamentsWon: 0,
     },
     appearance: { ...DEFAULT_APPEARANCE },
     customization: {
@@ -402,7 +403,7 @@ export async function saveUserAppearance(rawAppearance) {
   }
 }
 
-export async function commitCompletedMatchStats(uid, { goals = 0, assists = 0, won = false } = {}) {
+export async function commitCompletedMatchStats(uid, { goals = 0, assists = 0, won = false, tournamentWon = false } = {}) {
   const user = auth.currentUser;
   if (!user || user.isAnonymous || (uid && uid !== user.uid)) return { ok: false, skipped: true };
   const safeGoals = Math.max(0, Math.round(Number(goals) || 0));
@@ -418,6 +419,7 @@ export async function commitCompletedMatchStats(uid, { goals = 0, assists = 0, w
     else patch['stats.losses'] = increment(1);
     if (safeGoals > 0) patch['stats.goals'] = increment(safeGoals);
     if (safeAssists > 0) patch['stats.assists'] = increment(safeAssists);
+    if (tournamentWon) patch['stats.tournamentsWon'] = increment(1);
 
     await updateDoc(doc(db, 'users', user.uid), patch);
     if (lastState.profile) {
@@ -428,6 +430,7 @@ export async function commitCompletedMatchStats(uid, { goals = 0, assists = 0, w
       else s.losses = (Number(s.losses) || 0) + 1;
       s.goals = (Number(s.goals) || 0) + safeGoals;
       s.assists = (Number(s.assists) || 0) + safeAssists;
+      if (tournamentWon) s.tournamentsWon = (Number(s.tournamentsWon) || 0) + 1;
       emitState({ ...lastState, profile: { ...lastState.profile, stats: s } });
     }
     return { ok: true };
@@ -457,6 +460,7 @@ export async function fetchLeaderboard(category = 'goals') {
         assists: Number(st.assists) || 0,
         matches: Number(st.matches ?? st.matchesPlayed) || 0,
         wins: Number(st.wins) || 0,
+        tournamentsWon: Number(st.tournamentsWon) || 0,
       });
     });
 

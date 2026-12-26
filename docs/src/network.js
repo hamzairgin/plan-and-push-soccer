@@ -12,6 +12,11 @@ import {
   sanitizeAppearance,
   sanitizeKitId,
 } from './kits.js';
+import {
+  createTournament,
+  getMatchSetupForCurrentRound,
+  recordPlayerMatchAndAdvance,
+} from './tournament.js';
 
 const PEER_PREFIX = 'ppsoccer-v1-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -50,6 +55,10 @@ export class PeerMultiplayer {
     this.kitVoteInterval = null;
     this.kitVoteDeadline = 0;
     this.wasKicked = false;
+    this.roomMode = 'normal'; // 'normal' | 'tournament'
+    this.tournamentConfig = null;
+    this.tournament = null;
+    this.tournamentMatchHandled = false;
     this.fillBots = true;
     this.lobbyState = 'lobby';
     this.slots = {};
@@ -171,6 +180,10 @@ export class PeerMultiplayer {
     this.lobbyState = 'lobby';
     this.isHost = false;
     this.roomCode = null;
+    this.roomMode = 'normal';
+    this.tournamentConfig = null;
+    this.tournament = null;
+    this.tournamentMatchHandled = false;
     if (this.pendingPlanTimer) {
       clearTimeout(this.pendingPlanTimer);
       this.pendingPlanTimer = null;
@@ -252,6 +265,10 @@ export class PeerMultiplayer {
     this.teamSize = clamp(Math.round(Number(teamSize) || 3), 2, 5);
     this.arena = sanitizeArenaId(arena);
     this.teamKits = { ...DEFAULT_TEAM_KITS };
+    this.roomMode = meta.roomMode === 'tournament' ? 'tournament' : 'normal';
+    this.tournamentConfig = this.roomMode === 'tournament' ? { ...(meta.tournamentConfig || {}) } : null;
+    this.tournament = null;
+    this.tournamentMatchHandled = false;
     this.fillBots = true;
     this.lobbyState = 'lobby';
     this._status('Creating room…');
@@ -544,7 +561,8 @@ export class PeerMultiplayer {
 
   _validSlotIds() {
     const ids = [];
-    for (const team of ['blue', 'red']) {
+    const teams = this.roomMode === 'tournament' ? ['blue'] : ['blue', 'red'];
+    for (const team of teams) {
       ids.push(`${team}_gk`);
       for (let i = 1; i < this.teamSize; i++) {
         ids.push(`${team}_${i}`);
@@ -557,9 +575,10 @@ export class PeerMultiplayer {
     const preferred = [];
     for (let i = 1; i < this.teamSize; i++) {
       preferred.push(`blue_${i}`);
-      preferred.push(`red_${i}`);
+      if (this.roomMode !== 'tournament') preferred.push(`red_${i}`);
     }
-    preferred.push('blue_gk', 'red_gk');
+    preferred.push('blue_gk');
+    if (this.roomMode !== 'tournament') preferred.push('red_gk');
     for (const sid of preferred) {
       if (!this.slots[sid]) {
         const team = sid.startsWith('blue') ? 'blue' : 'red';
@@ -587,6 +606,7 @@ export class PeerMultiplayer {
 
   _pickSlotForClient(cid, team, role, slotIndex) {
     if (this.lobbyState !== 'lobby') return false;
+    if (this.roomMode === 'tournament' && team !== 'blue') return false;
     if (team !== 'blue' && team !== 'red') return false;
     if (role !== 'gk' && role !== 'outfield') return false;
     const idx = clamp(Math.round(Number(slotIndex) || 1), 1, this.teamSize - 1);
@@ -650,6 +670,8 @@ export class PeerMultiplayer {
       arena: this.arena,
       fillBots: this.fillBots,
       state: this.lobbyState,
+      roomMode: this.roomMode,
+      tournamentConfig: this.tournamentConfig,
       slots: slotsList,
       playerCount: 1 + activeGuests,
     };
@@ -730,6 +752,28 @@ export class PeerMultiplayer {
           this._broadcastTurnStart(events);
         } else {
           this._broadcastPhaseSync(events);
+        }
+        if (
+          this.roomMode === 'tournament' &&
+          this.tournament &&
+          curPhase === 'match_end' &&
+          !this.tournamentMatchHandled
+        ) {
+          this.tournamentMatchHandled = true;
+          const outcome = recordPlayerMatchAndAdvance(this.tournament, {
+            playerScore: this.hostSim.score.blue,
+            oppScore: this.hostSim.score.red,
+            goldenGoal: Boolean(this.hostSim.goldenGoalWon),
+          });
+          const tMsg = {
+            type: 'tournament_match_result',
+            tournament: this.tournament,
+            outcome,
+          };
+          this._emit(tMsg);
+          for (const g of this.guests.values()) {
+            this._sendRel(g.rel, tMsg);
+          }
         }
       } else if (events.length > 0) {
         // Forward crisp instant SFX/VFX events during execution (kicks, bumps, saves, posts!)
@@ -937,6 +981,116 @@ export class PeerMultiplayer {
       this.fillBots = Boolean(config.fillBots);
     }
     this._broadcastLobby();
+  }
+
+  setTournamentConfig(cfg) {
+    if (!this.isHost || this.roomMode !== 'tournament') return;
+    this.tournamentConfig = { ...(this.tournamentConfig || {}), ...(cfg || {}) };
+    if (cfg.teamSize !== undefined) {
+      this.teamSize = clamp(Math.round(Number(cfg.teamSize) || 3), 2, 5);
+      this._pruneSlotsForSize();
+    }
+    this._broadcastLobby();
+  }
+
+  startTournament() {
+    if (!this.isHost || this.roomMode !== 'tournament') return;
+    const cfg = this.tournamentConfig || {};
+    this.tournament = createTournament({
+      teamName: cfg.teamName || this.myName || 'FC Striker',
+      kitId: cfg.kitId || 'turquoise_gold',
+      teamSize: this.teamSize,
+      arenaMode: cfg.arenaMode || 'random',
+      isCoop: true,
+    });
+    this.tournamentMatchHandled = false;
+    this.lobbyState = 'tournament_bracket';
+    const msg = { type: 'tournament_state', tournament: this.tournament, isHost: true };
+    this._emit(msg);
+    for (const g of this.guests.values()) {
+      this._sendRel(g.rel, { type: 'tournament_state', tournament: this.tournament, isHost: false });
+    }
+  }
+
+  startTournamentMatch() {
+    if (!this.isHost || !this.tournament || this.tournament.status !== 'active') return;
+    const setup = getMatchSetupForCurrentRound(this.tournament);
+    if (!setup) return;
+    this._stopHostLoop();
+    this.tournamentMatchHandled = false;
+    this.teamKits = { ...setup.teamKits };
+    this.arena = setup.arena;
+    this.lobbyState = 'playing';
+    this.lastTurnStartPkt = null;
+    this.hostAiSentTurn = -1;
+
+    this.hostSim = new MatchSimulation({
+      teamSize: this.teamSize,
+      arena: setup.arena,
+      teamKits: { ...setup.teamKits },
+      slotAssignments: this.slots,
+      isKnockout: true,
+      aiDifficulty: setup.aiDifficulty,
+      blueTeamName: setup.playerTeam.name,
+      redTeamName: setup.opponentTeam.name,
+    });
+
+    const initSync = this.hostSim.exportPhaseSync(this.hostSim.consumeEvents());
+    const hostSlot = this._findClientSlot('host');
+    this._emit({
+      type: 'match_started',
+      playerId: hostSlot ? hostSlot.sid : null,
+      team: 'blue',
+      teamSize: this.teamSize,
+      arena: setup.arena,
+      teamKits: { ...setup.teamKits },
+      isTournament: true,
+      isKnockout: true,
+      roundIndex: setup.roundIndex,
+      roundKey: setup.roundKey,
+      blueTeamName: setup.playerTeam.name,
+      redTeamName: setup.opponentTeam.name,
+      code: this.roomCode,
+      slots: this.slots,
+      isHost: true,
+      sync: initSync,
+    });
+
+    for (const [cid, g] of this.guests.entries()) {
+      const gSlot = this._findClientSlot(cid);
+      this._sendRel(g.rel, {
+        type: 'match_started',
+        playerId: gSlot ? gSlot.sid : null,
+        team: 'blue',
+        teamSize: this.teamSize,
+        arena: setup.arena,
+        teamKits: { ...setup.teamKits },
+        isTournament: true,
+        isKnockout: true,
+        roundIndex: setup.roundIndex,
+        roundKey: setup.roundKey,
+        blueTeamName: setup.playerTeam.name,
+        redTeamName: setup.opponentTeam.name,
+        code: this.roomCode,
+        slots: this.slots,
+        isHost: false,
+        sync: initSync,
+      });
+    }
+
+    this._startHostLoop();
+  }
+
+  openTournamentBracket() {
+    if (!this.isHost || !this.tournament) return;
+    this._stopHostLoop();
+    this.hostSim = null;
+    this.lobbyState = 'tournament_bracket';
+    const msg = { type: 'tournament_state', tournament: this.tournament, isHost: true };
+    this._emit(msg);
+    for (const g of this.guests.values()) {
+      this._sendRel(g.rel, { type: 'tournament_state', tournament: this.tournament, isHost: false });
+    }
   }
 
   pickSlot(team, role, slotIndex = 1) {
