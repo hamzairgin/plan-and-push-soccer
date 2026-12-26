@@ -257,7 +257,7 @@ export const ARENAS = {
     id: 'sokak',
     label: 'Sokak',
     icon: '🚗',
-    desc: 'Asfalt sokak • Taş direkler • Park etmiş arabalar',
+    desc: 'Asfalt sokak sahası • Grafiti duvarlar • Akşam güneşi',
   },
   halisaha: {
     id: 'halisaha',

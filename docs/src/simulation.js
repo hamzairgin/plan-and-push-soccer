@@ -8,7 +8,7 @@ import {
   getPitchConfig,
   isInOpponentPenaltyBox,
   sanitizeArenaId,
-} from './constants.js?v=20261226_env2';
+} from './constants.js?v=20261226_sokaknet';
 import {
   buildArcLengthTable,
   buildPlanFromAim,
@@ -23,13 +23,13 @@ import {
   minDistToSegment,
   resolveCornerBevel,
   round2,
-} from './math.js?v=20261226_env2';
+} from './math.js?v=20261226_sokaknet';
 import {
   DEFAULT_TEAM_KITS,
   generateBotAppearance,
   sanitizeAppearance,
   sanitizeKitId,
-} from './kits.js?v=20261226_env2';
+} from './kits.js?v=20261226_sokaknet';
 
 function getFormations(teamSize, pitch) {
   const halfL = pitch.halfL;
@@ -927,25 +927,13 @@ export class MatchSimulation {
       p.vx *= 0.25;
       p.vz *= 0.25;
     }
-    // Keep ball momentum gently damped into next planning phase.
-    // In Sokak (no nets), spot any missed ball that rolled past the endline cleanly back in play.
+    // Keep ball momentum gently damped into next planning phase across all arenas.
     if (!this.ball.ownerId) {
-      const r = PHYSICS.BALL_RADIUS;
-      if (this.arena === 'sokak' && Math.abs(this.ball.x) > this.pitch.halfL - r) {
-        const s = Math.sign(this.ball.x) || 1;
-        this.ball.x = s * (this.pitch.halfL - 2.2);
-        this.ball.z = clamp(this.ball.z, -this.pitch.halfW + 1.5, this.pitch.halfW - 1.5);
+      this.ball.vx *= 0.45;
+      this.ball.vz *= 0.45;
+      if (Math.hypot(this.ball.vx, this.ball.vz) < 0.4) {
         this.ball.vx = 0;
         this.ball.vz = 0;
-        this.ball.vy = 0;
-        this.ball.y = r;
-      } else {
-        this.ball.vx *= 0.45;
-        this.ball.vz *= 0.45;
-        if (Math.hypot(this.ball.vx, this.ball.vz) < 0.4) {
-          this.ball.vx = 0;
-          this.ball.vz = 0;
-        }
       }
     }
     this.ball.curveActive = false;
@@ -1090,10 +1078,6 @@ export class MatchSimulation {
       curved: Math.abs(plan.hitX || 0) > 0.12,
       chipped: (plan.hitY || 0) < -0.2,
     });
-  }
-
-  _getSokakRunoff() {
-    return this.pitch.halfL * 0.56;
   }
 
   _updateGoalkeepers(dt) {
@@ -1962,17 +1946,13 @@ export class MatchSimulation {
   _registerGoal(scoringTeam) {
     this.score[scoringTeam] += 1;
     this.lastScorerTeam = scoringTeam;
+    this.lastGoalSideSign = Math.sign(this.ball.x) || this.getTeamAttackDir(scoringTeam);
     this.ball.curveActive = false;
     this.ball.ownerId = null;
-    if (this.arena === 'sokak') {
-      // No net in Sokak: ball keeps realistic rolling/flying momentum into the behind-the-goal run-off!
-      this.ball.vx *= 0.88;
-      this.ball.vz *= 0.88;
-    } else {
-      this.ball.vx *= 0.25;
-      this.ball.vz *= 0.25;
-      this.ball.vy = 2.8;
-    }
+    // Unified physical net entry damping across all arenas (including Sokak)
+    this.ball.vx *= 0.36;
+    this.ball.vz *= 0.36;
+    this.ball.vy = clamp(this.ball.vy * 0.45, -4.0, 3.2);
 
     const lt = this.ball.lastTouch;
     const pt = this.ball.prevTouch;
@@ -2008,37 +1988,82 @@ export class MatchSimulation {
   }
 
   _updateGoalCelebrationBall(dt) {
-    const sign = this.lastScorerTeam ? this.getTeamAttackDir(this.lastScorerTeam) : 1;
-    const isSokak = this.arena === 'sokak';
+    const r = PHYSICS.BALL_RADIUS;
+    const sign = this.lastGoalSideSign || (this.lastScorerTeam ? this.getTeamAttackDir(this.lastScorerTeam) : 1);
+    const goalH = this.pitch.goalHeight || 3.15;
+    const gDepth = this.pitch.goalDepth;
+    const topDepth = gDepth * 0.42;
+
     this.ball.x += this.ball.vx * dt;
     this.ball.z += this.ball.vz * dt;
-    const dragRate = isSokak ? 1.15 : 3.5;
+    this.ball.vy -= PHYSICS.GRAVITY * dt;
+    this.ball.y += this.ball.vy * dt;
+
+    const dragRate = 3.2;
     this.ball.vx *= Math.exp(-dragRate * dt);
     this.ball.vz *= Math.exp(-dragRate * dt);
 
-    const minNetX = sign * (this.pitch.halfL + PHYSICS.BALL_RADIUS * 0.5);
-    const maxDepth = isSokak ? this._getSokakRunoff() : this.pitch.goalDepth;
-    const maxNetX = sign * (this.pitch.halfL + maxDepth - PHYSICS.BALL_RADIUS);
-    if (sign > 0) {
-      if (this.ball.x < minNetX) this.ball.x = minNetX;
-      if (this.ball.x > maxNetX) {
-        this.ball.x = maxNetX;
-        this.ball.vx = -Math.abs(this.ball.vx) * 0.45;
-      }
-    } else {
-      if (this.ball.x > minNetX) this.ball.x = minNetX;
-      if (this.ball.x < maxNetX) {
-        this.ball.x = maxNetX;
-        this.ball.vx = Math.abs(this.ball.vx) * 0.45;
+    // Top roof net containment
+    const maxY = goalH - r;
+    if (this.ball.y > maxY) {
+      this.ball.y = maxY;
+      if (this.ball.vy > 0) {
+        this.ball.vy = -Math.abs(this.ball.vy) * 0.25;
+        this.ball.vx *= 0.65;
+        this.ball.vz *= 0.65;
       }
     }
-    const maxZ = isSokak ? this.pitch.halfW + 1.6 : this.pitch.goalHalfW - PHYSICS.BALL_RADIUS;
-    this.ball.z = clamp(this.ball.z, -maxZ, maxZ);
-    this.ball.vy -= PHYSICS.GRAVITY * dt;
-    this.ball.y += this.ball.vy * dt;
-    if (this.ball.y < PHYSICS.BALL_RADIUS) {
-      this.ball.y = PHYSICS.BALL_RADIUS;
-      this.ball.vy = -this.ball.vy * (isSokak ? 0.52 : 0.45);
+
+    // Ground floor inside goal pocket
+    if (this.ball.y < r) {
+      this.ball.y = r;
+      if (this.ball.vy < 0) {
+        const bounceVy = Math.abs(this.ball.vy) * 0.4;
+        this.ball.vy = bounceVy < 0.35 ? 0 : bounceVy;
+      }
+      this.ball.vx *= 0.9;
+      this.ball.vz *= 0.9;
+    }
+
+    // Sloped back net matching the exact 3D futsal goal mesh depth at current ball height
+    const yFrac = clamp(this.ball.y / Math.max(0.1, goalH), 0, 1);
+    const netDepthAtY = gDepth - yFrac * (gDepth - topDepth);
+    const minNetX = sign * (this.pitch.halfL + r * 0.45);
+    const maxNetX = sign * (this.pitch.halfL + Math.max(r * 1.15, netDepthAtY - r));
+    if (sign > 0) {
+      if (this.ball.x < minNetX) {
+        this.ball.x = minNetX;
+        if (this.ball.vx < 0) this.ball.vx = Math.abs(this.ball.vx) * 0.22;
+      }
+      if (this.ball.x > maxNetX) {
+        this.ball.x = maxNetX;
+        if (this.ball.vx > 0) {
+          this.ball.vx = -Math.abs(this.ball.vx) * 0.22;
+          this.ball.vz *= 0.55;
+          this.ball.vy *= 0.55;
+        }
+      }
+    } else {
+      if (this.ball.x > minNetX) {
+        this.ball.x = minNetX;
+        if (this.ball.vx > 0) this.ball.vx = -Math.abs(this.ball.vx) * 0.22;
+      }
+      if (this.ball.x < maxNetX) {
+        this.ball.x = maxNetX;
+        if (this.ball.vx < 0) {
+          this.ball.vx = Math.abs(this.ball.vx) * 0.22;
+          this.ball.vz *= 0.55;
+          this.ball.vy *= 0.55;
+        }
+      }
+    }
+
+    // Left & right side nets containment
+    const maxZ = this.pitch.goalHalfW - r;
+    if (Math.abs(this.ball.z) > maxZ) {
+      this.ball.z = Math.sign(this.ball.z) * maxZ;
+      this.ball.vz = -this.ball.vz * 0.25;
+      this.ball.vx *= 0.65;
     }
   }
 
