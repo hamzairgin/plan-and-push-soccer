@@ -2,7 +2,7 @@
 
 A bright, stylized 3D simultaneous turn-based arcade football game — **100% static frontend** powered by Three.js and **PeerJS (WebRTC)**, hosted free forever on **GitHub Pages** with zero backend servers!
 
-**Play Live:** https://hamzairgin.github.io/planball/
+**Play Live:** https://hamzairgin.github.io/PlanBall/
 
 ## Features
 - **Simultaneous Turn-Based Cycles:** `PLAN!` → `PUSH!` with responsive arcade physics, curve & loft strike-point aiming, one-touch shots (`Gelişine Şut`), bouncy collisions, and goal celebrations.
@@ -26,4 +26,4 @@ A bright, stylized 3D simultaneous turn-based arcade football game — **100% st
    - **Source:** `Deploy from a branch`
    - **Branch:** `main` and folder **`/docs`**
    - Click **Save**.
-5. Your game will be live at `https://hamzairgin.github.io/planball/`.
+5. Your game will be live at `https://hamzairgin.github.io/PlanBall/`.
