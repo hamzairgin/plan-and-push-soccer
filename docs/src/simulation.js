@@ -8,7 +8,7 @@ import {
   getPitchConfig,
   isInOpponentPenaltyBox,
   sanitizeArenaId,
-} from './constants.js?v=20261226_sokaknet';
+} from './constants.js?v=20261226_charfix3';
 import {
   buildArcLengthTable,
   buildPlanFromAim,
@@ -23,13 +23,13 @@ import {
   minDistToSegment,
   resolveCornerBevel,
   round2,
-} from './math.js?v=20261226_sokaknet';
+} from './math.js?v=20261226_charfix3';
 import {
   DEFAULT_TEAM_KITS,
   generateBotAppearance,
   sanitizeAppearance,
   sanitizeKitId,
-} from './kits.js?v=20261226_sokaknet';
+} from './kits.js?v=20261226_charfix3';
 
 function getFormations(teamSize, pitch) {
   const halfL = pitch.halfL;

@@ -1,7 +1,7 @@
 // Main application controller wiring menus, Training Mode, Dual-Channel PeerJS 60 FPS Multiplayer,
 // interactive Ball Strike Point widget, and FPS & Ping telemetry.
-import * as THREE from '../vendor/three.module.js?v=20261226_sokaknet';
-import { ARENAS, DEFAULT_ARENA, PHYSICS, canUseFirstTimeShot, sanitizeArenaId } from './constants.js?v=20261226_sokaknet';
+import * as THREE from '../vendor/three.module.js?v=20261226_charfix3';
+import { ARENAS, DEFAULT_ARENA, PHYSICS, canUseFirstTimeShot, sanitizeArenaId } from './constants.js?v=20261226_charfix3';
 import {
   BOOT_COLORS,
   DEFAULT_TEAM_KITS,
@@ -16,14 +16,14 @@ import {
   pickContrastingKit,
   sanitizeAppearance,
   sanitizeKitId,
-} from './kits.js?v=20261226_sokaknet';
-import { MatchSimulation } from './simulation.js?v=20261226_sokaknet';
-import { GameRenderer } from './renderer.js?v=20261226_sokaknet';
-import { InputController } from './input.js?v=20261226_sokaknet';
-import { ArcadeAudio } from './audio.js?v=20261226_sokaknet';
-import { PeerMultiplayer } from './network.js?v=20261226_sokaknet';
-import { buildPlanFromAim } from './math.js?v=20261226_sokaknet';
-import { getLang, setLang, t, applyDomTranslations } from './i18n.js?v=20261226_sokaknet';
+} from './kits.js?v=20261226_charfix3';
+import { MatchSimulation } from './simulation.js?v=20261226_charfix3';
+import { GameRenderer } from './renderer.js?v=20261226_charfix3';
+import { InputController } from './input.js?v=20261226_charfix3';
+import { ArcadeAudio } from './audio.js?v=20261226_charfix3';
+import { PeerMultiplayer } from './network.js?v=20261226_charfix3';
+import { buildPlanFromAim } from './math.js?v=20261226_charfix3';
+import { getLang, setLang, t, applyDomTranslations } from './i18n.js?v=20261226_charfix3';
 import {
   ROUND_KEYS,
   createTournament,
@@ -31,7 +31,7 @@ import {
   getPlayerCurrentMatch,
   getTeamById,
   recordPlayerMatchAndAdvance,
-} from './tournament.js?v=20261226_sokaknet';
+} from './tournament.js?v=20261226_charfix3';
 import {
   subscribeAuthState,
   signInWithGoogle,
@@ -46,8 +46,8 @@ import {
   fetchLeaderboard,
   resetAllLeaderboardStats,
   refreshUserProfile,
-} from '../firebase-auth.js?v=20261226_sokaknet';
-import { validateUsername } from '../profanity-filter.js?v=20261226_sokaknet';
+} from '../firebase-auth.js?v=20261226_charfix3';
+import { validateUsername } from '../profanity-filter.js?v=20261226_charfix3';
 
 const $ = (id) => document.getElementById(id);
 

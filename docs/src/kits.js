@@ -579,9 +579,8 @@ const sharedCache = {
   laceGeo: null,
   carriageGeo: null,
   shadowGeo: null,
-  // Hair & accessories
-  hairCapShortGeo: null,
-  hairCapFullGeo: null,
+  // Hair & accessories (strictly separated concentric shells — zero coplanar overlap!)
+  hairCapSingleGeo: null,
   sideburnGeo: null,
   tuftGeo: null,
   spikeGeo: null,
@@ -603,32 +602,83 @@ const sharedCache = {
   capFringeBackGeo: null,
   classicRimGeo: null,
   classicLensGeo: null,
-  classicBridgeGeo: null,
-  classicTempleGeo: null,
+  unitSegCylGeo: null,
+  unitSegBoxGeo: null,
   sunFrameGeo: null,
   sunLensGeo: null,
   sunBrowGeo: null,
-  sunBridgeGeo: null,
-  sunTempleGeo: null,
 };
+
+// Shared squircle head profile (centered at headY = 0.30 in headPivot local space)
+const HEAD_PROFILE_PTS = [
+  [0.0, -0.305],
+  [0.11, -0.295],
+  [0.215, -0.262],
+  [0.292, -0.20],
+  [0.335, -0.11],
+  [0.348, -0.015],
+  [0.344, 0.085],
+  [0.322, 0.175],
+  [0.278, 0.248],
+  [0.205, 0.302],
+  [0.105, 0.334],
+  [0.0, 0.344],
+];
+
+// Head landmarks in headPivot local space (scaled by head aspect 0.98, 1.0, 1.06)
+const HEAD_SCALE_X = 0.98;
+const HEAD_SCALE_Z = 1.06;
+const HEAD_CENTER_Y = 0.30;
+const FACE_FRONT_X = 0.348 * HEAD_SCALE_X;      // ~0.341
+const HEAD_HALF_W_Z = 0.348 * HEAD_SCALE_Z;     // ~0.369
+const EYE_Y = HEAD_CENTER_Y + 0.028;            // 0.328
+const EYE_Z = 0.128;
+const EAR_X = -0.02;
+const EAR_Y = HEAD_CENTER_Y - 0.015;            // 0.285
+const EAR_RADIUS_Y = 0.088 * 1.05;              // ~0.092
 
 function createSquircleHeadGeo(THREE) {
   // Smooth vinyl-toy squircle profile (fuller cheeks, gentle jaw, rounded crown)
-  const pts = [
-    new THREE.Vector2(0.0, -0.305),
-    new THREE.Vector2(0.11, -0.295),
-    new THREE.Vector2(0.215, -0.262),
-    new THREE.Vector2(0.292, -0.20),
-    new THREE.Vector2(0.335, -0.11),
-    new THREE.Vector2(0.348, -0.015),
-    new THREE.Vector2(0.344, 0.085),
-    new THREE.Vector2(0.322, 0.175),
-    new THREE.Vector2(0.278, 0.248),
-    new THREE.Vector2(0.205, 0.302),
-    new THREE.Vector2(0.105, 0.334),
-    new THREE.Vector2(0.0, 0.344),
-  ];
+  const pts = HEAD_PROFILE_PTS.map(([r, y]) => new THREE.Vector2(r, y));
   return new THREE.LatheGeometry(pts, 24);
+}
+
+// Concentric squircle shell strictly outside the head profile to eliminate Z-fighting completely
+function createSquircleShellGeo(THREE, radialScale = 1.068, yMin = 0.056, lipScale = 1.018, extraR = 0.016, extraY = 0.014) {
+  let rAtMin = 0.32;
+  for (let i = 0; i < HEAD_PROFILE_PTS.length - 1; i++) {
+    const [r0, y0] = HEAD_PROFILE_PTS[i];
+    const [r1, y1] = HEAD_PROFILE_PTS[i + 1];
+    if (yMin >= y0 && yMin <= y1) {
+      const t = (yMin - y0) / Math.max(1e-5, y1 - y0);
+      rAtMin = r0 + (r1 - r0) * t;
+      break;
+    }
+  }
+  const pts = [];
+  // Crisp solid rounded bottom hairline lip (strictly outside skin!)
+  pts.push(new THREE.Vector2(rAtMin * lipScale + 0.004, yMin));
+  pts.push(new THREE.Vector2(rAtMin * radialScale + extraR, yMin + 0.008));
+  for (const [r, y] of HEAD_PROFILE_PTS) {
+    if (y > yMin + 0.01) {
+      const nr = r > 0.001 ? r * radialScale + extraR : 0.0;
+      pts.push(new THREE.Vector2(nr, y * (1 + (radialScale - 1) * 0.85) + extraY));
+    }
+  }
+  return new THREE.LatheGeometry(pts, 26);
+}
+
+// Mirror-symmetric bar connecting pStart -> pEnd strictly along local +Z via quaternion alignment
+function addGlassesBar(THREE, group, pStart, pEnd, geo, mat, thickX = 1, thickY = 1) {
+  const dir = new THREE.Vector3().subVectors(pEnd, pStart);
+  const len = dir.length();
+  if (len < 1e-4) return null;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.scale.set(thickX, thickY, len);
+  mesh.position.copy(pStart).addScaledVector(dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.normalize());
+  group.add(mesh);
+  return mesh;
 }
 
 function ensureSharedCache(THREE) {
@@ -662,7 +712,7 @@ function ensureSharedCache(THREE) {
   sharedCache.neckGeo = new THREE.CylinderGeometry(0.105, 0.125, 0.15, 14);
   sharedCache.torsoGeo = new THREE.CylinderGeometry(0.325, 0.265, 0.52, 22);
   sharedCache.shoulderDomeGeo = new THREE.SphereGeometry(0.32, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
-  sharedCache.collarRingGeo = new THREE.TorusGeometry(0.155, 0.036, 8, 18);
+  sharedCache.collarRingGeo = new THREE.TorusGeometry(0.130, 0.024, 10, 22);
   sharedCache.vNeckTabGeo = new THREE.BoxGeometry(0.038, 0.095, 0.032);
   sharedCache.shortsGeo = new THREE.CylinderGeometry(0.275, 0.295, 0.26, 20);
   sharedCache.shortsBandGeo = new THREE.TorusGeometry(0.272, 0.022, 6, 20);
@@ -692,40 +742,37 @@ function ensureSharedCache(THREE) {
   sharedCache.carriageGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.18, 12);
   sharedCache.shadowGeo = new THREE.PlaneGeometry(1.62, 1.62);
 
-  // Sculpted hair & accessories
-  sharedCache.hairCapShortGeo = new THREE.SphereGeometry(0.368, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.54);
-  sharedCache.hairCapFullGeo = new THREE.SphereGeometry(0.378, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.57);
-  sharedCache.sideburnGeo = new THREE.CapsuleGeometry(0.044, 0.11, 4, 8);
+  // Strictly layered single-shell squircle hair cap (+0.038 clearance) & outer headwear shells
+  sharedCache.hairCapSingleGeo = createSquircleShellGeo(THREE, 1.070, 0.032, 1.018, 0.016, 0.014);
+  sharedCache.sideburnGeo = new THREE.CapsuleGeometry(0.030, 0.085, 4, 8);
   sharedCache.tuftGeo = new THREE.ConeGeometry(0.082, 0.21, 8);
   sharedCache.spikeGeo = new THREE.ConeGeometry(0.086, 0.26, 7);
   sharedCache.curlPuffGeo = new THREE.SphereGeometry(0.115, 10, 8);
-  sharedCache.ponytailBandGeo = new THREE.TorusGeometry(0.086, 0.028, 8, 14);
+  sharedCache.ponytailBandGeo = new THREE.TorusGeometry(0.088, 0.028, 8, 14);
   sharedCache.ponytailSeg1Geo = new THREE.CapsuleGeometry(0.092, 0.18, 6, 10);
   sharedCache.ponytailSeg2Geo = new THREE.CapsuleGeometry(0.074, 0.16, 6, 10);
   sharedCache.ponytailTipGeo = new THREE.ConeGeometry(0.072, 0.18, 8);
-  sharedCache.headbandMainGeo = new THREE.TorusGeometry(0.342, 0.046, 10, 26);
-  sharedCache.headbandStripeGeo = new THREE.TorusGeometry(0.348, 0.018, 8, 26);
+  sharedCache.headbandMainGeo = new THREE.TorusGeometry(0.384, 0.038, 10, 28);
+  sharedCache.headbandStripeGeo = new THREE.TorusGeometry(0.394, 0.015, 8, 28);
   sharedCache.headbandKnotGeo = new THREE.SphereGeometry(0.056, 8, 6);
   sharedCache.headbandTailGeo = new THREE.CapsuleGeometry(0.024, 0.12, 4, 6);
-  sharedCache.capDomeGeo = new THREE.SphereGeometry(0.366, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.50);
-  sharedCache.capVisorGeo = new THREE.CylinderGeometry(0.295, 0.305, 0.036, 18, 1, false, -Math.PI * 0.38, Math.PI * 0.76);
+  sharedCache.capDomeGeo = createSquircleShellGeo(THREE, 1.098, 0.138, 1.022, 0.018, 0.016);
+  sharedCache.capVisorGeo = new THREE.CylinderGeometry(0.285, 0.295, 0.034, 18, 1, false, -Math.PI * 0.32, Math.PI * 0.64);
   sharedCache.capFrontGeo = new THREE.SphereGeometry(0.105, 10, 8);
   sharedCache.capBtnGeo = new THREE.SphereGeometry(0.044, 8, 6);
   sharedCache.capStrapGeo = new THREE.BoxGeometry(0.06, 0.045, 0.18);
-  sharedCache.capFringeSideGeo = new THREE.CapsuleGeometry(0.046, 0.09, 4, 8);
-  sharedCache.capFringeBackGeo = new THREE.BoxGeometry(0.06, 0.085, 0.34);
+  sharedCache.capFringeSideGeo = new THREE.CapsuleGeometry(0.036, 0.07, 4, 8);
+  sharedCache.capFringeBackGeo = new THREE.BoxGeometry(0.048, 0.065, 0.3);
 
-  // Glasses (zero clipping across all hairstyles & cap)
-  sharedCache.classicRimGeo = new THREE.TorusGeometry(0.094, 0.014, 8, 18);
-  sharedCache.classicLensGeo = new THREE.CircleGeometry(0.086, 16);
-  sharedCache.classicBridgeGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.072, 6);
-  sharedCache.classicTempleGeo = new THREE.BoxGeometry(0.34, 0.016, 0.016);
+  // Glasses (parametric unit segment helpers guarantee exact mirror symmetry & zero clipping)
+  sharedCache.classicRimGeo = new THREE.TorusGeometry(0.092, 0.014, 8, 20);
+  sharedCache.classicLensGeo = new THREE.CircleGeometry(0.085, 18);
+  sharedCache.unitSegCylGeo = new THREE.CylinderGeometry(1, 1, 1, 8);
+  sharedCache.unitSegBoxGeo = new THREE.BoxGeometry(1, 1, 1);
 
-  sharedCache.sunFrameGeo = new THREE.BoxGeometry(0.038, 0.124, 0.184);
-  sharedCache.sunLensGeo = new THREE.BoxGeometry(0.044, 0.098, 0.158);
-  sharedCache.sunBrowGeo = new THREE.BoxGeometry(0.042, 0.025, 0.42);
-  sharedCache.sunBridgeGeo = new THREE.BoxGeometry(0.04, 0.022, 0.072);
-  sharedCache.sunTempleGeo = new THREE.BoxGeometry(0.34, 0.024, 0.02);
+  sharedCache.sunFrameGeo = new THREE.BoxGeometry(0.032, 0.118, 0.184);
+  sharedCache.sunLensGeo = new THREE.BoxGeometry(0.038, 0.092, 0.158);
+  sharedCache.sunBrowGeo = new THREE.BoxGeometry(0.034, 0.024, 0.428);
 
   return sharedCache;
 }
@@ -736,80 +783,63 @@ function buildHairGroup(THREE, hairStyle, hairColor, isGk, teamAccentColor = '#d
   if (!hairStyle || hairStyle === 'none') return g;
   const sc = ensureSharedCache(THREE);
   const hairMat = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.62 });
-  const hairDarkMat = new THREE.MeshStandardMaterial({
-    color: deriveHarmonizedColor(hairColor, -0.10),
-    roughness: 0.68,
+  const hairShadeMat = new THREE.MeshStandardMaterial({
+    color: deriveHarmonizedColor(hairColor, -0.04),
+    roughness: 0.64,
   });
   const headY = 0.30; // Matches head center inside headPivot
 
-  if (hairStyle === 'short') {
-    const cap = new THREE.Mesh(sc.hairCapFullGeo, hairMat);
-    cap.scale.set(1.01, 1.0, 1.07);
-    cap.position.set(-0.015, headY + 0.055, 0);
-    cap.rotation.z = 0.22;
+  const addSingleHairCap = (mat) => {
+    const cap = new THREE.Mesh(sc.hairCapSingleGeo, mat);
+    cap.scale.set(HEAD_SCALE_X, 1.0, HEAD_SCALE_Z);
+    cap.position.set(-0.004, headY + 0.004, 0);
+    cap.rotation.z = 0.35; // Front clears eyebrows cleanly, back sweeps smoothly down toward nape!
     g.add(cap);
+    return cap;
+  };
 
-    // Back taper hug so rear crown reads lush from behind
-    const back = new THREE.Mesh(sc.hairCapShortGeo, hairDarkMat);
-    back.scale.set(0.99, 1.0, 1.05);
-    back.position.set(-0.05, headY + 0.0, 0);
-    back.rotation.z = 0.85;
-    g.add(back);
-
-    // Neat sideburns framing ears (not covering ears or glasses temples)
+  const addTuckedSideburns = (mat) => {
     for (const sz of [-1, 1]) {
-      const sb = new THREE.Mesh(sc.sideburnGeo, hairDarkMat);
-      sb.position.set(0.065, headY - 0.02, sz * 0.34);
-      sb.rotation.z = -0.1;
+      const sb = new THREE.Mesh(sc.sideburnGeo, mat);
+      sb.position.set(0.042, headY - 0.048, sz * 0.346); // Strictly below glasses temple arm line
+      sb.rotation.z = -0.08;
       g.add(sb);
     }
+  };
 
-    // Smooth layered side-swept forehead bangs protruding cleanly off forehead (zero z-fighting!)
+  if (hairStyle === 'short') {
+    addSingleHairCap(hairMat);
+    addTuckedSideburns(hairMat);
+
+    // Smooth layered side-swept forehead bangs firmly rooted in outer hair cap (zero z-fighting!)
     const bangs = [
-      [0.245, 0.225, -0.145, 0.28, -0.32, 0.88],
-      [0.282, 0.245, -0.02, 0.22, -0.22, 1.0],
-      [0.275, 0.235, 0.115, 0.14, -0.18, 0.96],
-      [0.225, 0.215, 0.225, -0.12, -0.14, 0.82],
+      [0.258, 0.238, -0.15, 0.26, -0.32, 0.90],
+      [0.298, 0.256, -0.02, 0.20, -0.22, 1.02],
+      [0.290, 0.246, 0.12, 0.14, -0.18, 0.98],
+      [0.240, 0.228, 0.23, -0.12, -0.14, 0.84],
     ];
     for (const [ox, oy, oz, rx, rz, s] of bangs) {
       const tuft = new THREE.Mesh(sc.tuftGeo, hairMat);
-      tuft.scale.set(s * 0.95, s * 0.82, s * 1.2);
+      tuft.scale.set(s * 0.95, s * 0.84, s * 1.2);
       tuft.position.set(ox, headY + oy, oz);
       tuft.rotation.set(rx, 0, rz - 1.16);
       g.add(tuft);
     }
   } else if (hairStyle === 'spiky') {
-    // Tapered undercut base hugging crown & back
-    const base = new THREE.Mesh(sc.hairCapShortGeo, hairDarkMat);
-    base.scale.set(0.98, 0.98, 1.05);
-    base.position.set(-0.025, headY + 0.04, 0);
-    base.rotation.z = 0.22;
-    g.add(base);
+    addSingleHairCap(hairMat);
+    addTuckedSideburns(hairMat);
 
-    const back = new THREE.Mesh(sc.hairCapShortGeo, hairDarkMat);
-    back.scale.set(0.94, 0.96, 1.02);
-    back.position.set(-0.06, headY - 0.015, 0);
-    back.rotation.z = 0.78;
-    g.add(back);
-
-    for (const sz of [-1, 1]) {
-      const sb = new THREE.Mesh(sc.sideburnGeo, hairDarkMat);
-      sb.position.set(0.06, headY - 0.015, sz * 0.332);
-      sb.scale.setScalar(0.9);
-      g.add(sb);
-    }
-
-    // Dynamic sculpted cluster of 9 angled upward-swept spikes
+    // Dynamic sculpted cluster of 9 angled upward-swept spikes rooted into outer single cap
     const spikes = [
-      [0.19, 0.34, 0.0, -0.52, 0.0, 1.12],
-      [0.17, 0.32, -0.13, -0.44, -0.35, 0.98],
-      [0.17, 0.32, 0.13, -0.44, 0.35, 0.98],
-      [0.04, 0.38, 0.0, -0.18, 0.0, 1.18],
-      [0.02, 0.36, -0.18, -0.14, -0.48, 1.02],
-      [0.02, 0.36, 0.18, -0.14, 0.48, 1.02],
-      [-0.12, 0.33, 0.0, 0.32, 0.0, 1.08],
-      [-0.14, 0.29, -0.16, 0.42, -0.38, 0.92],
-      [-0.14, 0.29, 0.16, 0.42, 0.38, 0.92],
+      [0.20, 0.35, 0.0, -0.52, 0.0, 1.14],
+      [0.18, 0.33, -0.14, -0.44, -0.35, 1.0],
+      [0.18, 0.33, 0.14, -0.44, 0.35, 1.0],
+      [0.04, 0.40, 0.0, -0.18, 0.0, 1.2],
+      [0.02, 0.38, -0.19, -0.14, -0.48, 1.04],
+      [0.02, 0.38, 0.19, -0.14, 0.48, 1.04],
+      [-0.13, 0.35, 0.0, 0.32, 0.0, 1.1],
+      [-0.15, 0.31, -0.17, 0.42, -0.38, 0.94],
+      [-0.15, 0.31, 0.17, 0.42, 0.38, 0.94],
     ];
     for (const [ox, oy, oz, rz, rx, s] of spikes) {
       const spk = new THREE.Mesh(sc.spikeGeo, hairMat);
@@ -819,136 +849,99 @@ function buildHairGroup(THREE, hairStyle, hairColor, isGk, teamAccentColor = '#d
       g.add(spk);
     }
   } else if (hairStyle === 'curly') {
-    const under = new THREE.Mesh(sc.hairCapShortGeo, hairDarkMat);
-    under.scale.set(0.97, 1.0, 1.04);
-    under.position.set(-0.02, headY + 0.04, 0);
-    under.rotation.z = 0.22;
-    g.add(under);
+    addSingleHairCap(hairMat);
 
-    // Rich fluffy halo of 16 overlapping curl puffs (ears & eyes cleanly unobstructed)
+    // Rich fluffy halo of 16 overlapping curl puffs rooted firmly into outer single cap (ears & eyes clear)
     const puffs = [
-      [0.0, 0.36, 0.0, 1.18, false],
-      [0.14, 0.31, 0.0, 1.02, false],
-      [0.21, 0.24, -0.13, 0.88, false],
-      [0.21, 0.24, 0.13, 0.88, false],
-      [0.14, 0.28, -0.22, 0.92, true],
-      [0.14, 0.28, 0.22, 0.92, true],
-      [0.02, 0.31, -0.26, 0.98, false],
-      [0.02, 0.31, 0.26, 0.98, false],
-      [-0.12, 0.30, -0.22, 1.02, true],
-      [-0.12, 0.30, 0.22, 1.02, true],
-      [-0.14, 0.32, 0.0, 1.06, false],
-      [-0.26, 0.21, 0.0, 1.06, true],
-      [-0.25, 0.18, -0.19, 0.94, false],
-      [-0.25, 0.18, 0.19, 0.94, false],
-      [-0.28, 0.06, -0.12, 0.88, true],
-      [-0.28, 0.06, 0.12, 0.88, true],
+      [0.0, 0.38, 0.0, 1.2, false],
+      [0.15, 0.33, 0.0, 1.04, false],
+      [0.22, 0.26, -0.14, 0.9, false],
+      [0.22, 0.26, 0.14, 0.9, false],
+      [0.15, 0.30, -0.23, 0.94, true],
+      [0.15, 0.30, 0.23, 0.94, true],
+      [0.02, 0.33, -0.28, 1.0, false],
+      [0.02, 0.33, 0.28, 1.0, false],
+      [-0.13, 0.32, -0.23, 1.04, true],
+      [-0.13, 0.32, 0.23, 1.04, true],
+      [-0.15, 0.34, 0.0, 1.08, false],
+      [-0.27, 0.23, 0.0, 1.08, true],
+      [-0.26, 0.20, -0.2, 0.96, false],
+      [-0.26, 0.20, 0.2, 0.96, false],
+      [-0.29, 0.08, -0.13, 0.9, true],
+      [-0.29, 0.08, 0.13, 0.9, true],
     ];
-    for (const [ox, oy, oz, s, useDark] of puffs) {
-      const puff = new THREE.Mesh(sc.curlPuffGeo, useDark ? hairDarkMat : hairMat);
+    for (const [ox, oy, oz, s, useShade] of puffs) {
+      const puff = new THREE.Mesh(sc.curlPuffGeo, useShade ? hairShadeMat : hairMat);
       puff.scale.setScalar(s);
       puff.position.set(ox, headY + oy, oz);
       g.add(puff);
     }
   } else if (hairStyle === 'ponytail') {
-    const cap = new THREE.Mesh(sc.hairCapFullGeo, hairMat);
-    cap.scale.set(1.01, 1.0, 1.07);
-    cap.position.set(-0.015, headY + 0.055, 0);
-    cap.rotation.z = 0.20;
-    g.add(cap);
+    addSingleHairCap(hairMat);
+    addTuckedSideburns(hairMat);
 
-    const back = new THREE.Mesh(sc.hairCapShortGeo, hairDarkMat);
-    back.scale.set(0.99, 1.0, 1.06);
-    back.position.set(-0.055, headY + 0.0, 0);
-    back.rotation.z = 0.82;
-    g.add(back);
-
-    // Soft side-parted temple strands framing face smoothly beside temples (below crown)
-    for (const sz of [-1, 1]) {
-      const sb = new THREE.Mesh(sc.sideburnGeo, hairMat);
-      sb.scale.set(0.88, 1.05, 0.92);
-      sb.position.set(0.14, headY + 0.04, sz * 0.322);
-      sb.rotation.set(sz * 0.12, 0, -0.35);
-      g.add(sb);
-    }
-
-    // Contrasting hair-tie ring at upper back
+    // Contrasting hair-tie ring firmly seated into single rear hair cap
     const tieMat = new THREE.MeshStandardMaterial({ color: isGk ? '#ffeb66' : teamAccentColor, roughness: 0.52 });
     const band = new THREE.Mesh(sc.ponytailBandGeo, tieMat);
-    band.position.set(-0.34, headY + 0.12, 0);
+    band.position.set(-0.375, headY + 0.125, 0);
     band.rotation.y = Math.PI / 2;
     band.rotation.z = 0.25;
     g.add(band);
 
-    // Sculpted 3-segment gracefully arcing high ponytail
+    // Sculpted 3-segment gracefully arcing high ponytail — unified hairMat (zero dark middle patch!)
     const seg1 = new THREE.Mesh(sc.ponytailSeg1Geo, hairMat);
-    seg1.position.set(-0.44, headY + 0.08, 0);
+    seg1.position.set(-0.475, headY + 0.085, 0);
     seg1.rotation.z = -1.12;
     g.add(seg1);
 
-    const seg2 = new THREE.Mesh(sc.ponytailSeg2Geo, hairDarkMat);
-    seg2.position.set(-0.54, headY - 0.07, 0);
+    const seg2 = new THREE.Mesh(sc.ponytailSeg2Geo, hairMat);
+    seg2.position.set(-0.575, headY - 0.065, 0);
     seg2.rotation.z = -0.35;
     g.add(seg2);
 
     const tip = new THREE.Mesh(sc.ponytailTipGeo, hairMat);
-    tip.position.set(-0.57, headY - 0.22, 0);
+    tip.position.set(-0.605, headY - 0.215, 0);
     tip.rotation.z = 2.95;
     g.add(tip);
   } else if (hairStyle === 'headband') {
-    // Neat side/back lower hair hugging head around ears
-    const back = new THREE.Mesh(sc.hairCapShortGeo, hairDarkMat);
-    back.scale.set(0.94, 0.96, 1.03);
-    back.position.set(-0.06, headY + 0.02, 0);
-    back.rotation.z = 0.72;
-    g.add(back);
+    // ONE single base hair cap in unified hairMat (zero overlapping second back/top dome!)
+    addSingleHairCap(hairMat);
+    addTuckedSideburns(hairMat);
 
-    for (const sz of [-1, 1]) {
-      const sb = new THREE.Mesh(sc.sideburnGeo, hairDarkMat);
-      sb.scale.set(0.88, 0.92, 0.88);
-      sb.position.set(0.055, headY - 0.02, sz * 0.33);
-      g.add(sb);
-    }
-
-    // Snug athletic cloth headband wrapping strictly above brows & glasses (y = headY + 0.17)
+    // Headband wrapped STRICTLY OUTSIDE the hair cap (R_band = R_hair + 0.018 — zero Z-fighting!)
     const bandColorMat = isGk ? sc.carriageMat : sc.headbandRedMat;
     const band = new THREE.Mesh(sc.headbandMainGeo, bandColorMat);
-    band.scale.set(0.98, 1.0, 1.06);
+    band.scale.set(HEAD_SCALE_X, 1.0, HEAD_SCALE_Z);
     band.rotation.x = Math.PI / 2;
-    band.position.set(0.0, headY + 0.165, 0);
+    band.position.set(0.0, headY + 0.175, 0);
     g.add(band);
 
     const bandStripe = new THREE.Mesh(sc.headbandStripeGeo, sc.headbandWhiteMat);
-    bandStripe.scale.set(0.98, 1.0, 1.06);
+    bandStripe.scale.set(HEAD_SCALE_X, 1.0, HEAD_SCALE_Z);
     bandStripe.rotation.x = Math.PI / 2;
-    bandStripe.position.set(0.0, headY + 0.165, 0);
+    bandStripe.position.set(0.0, headY + 0.175, 0);
     g.add(bandStripe);
 
-    // Back knot & athletic cloth tails
+    // Back knot & athletic cloth tails seated neatly outside headband
     const knot = new THREE.Mesh(sc.headbandKnotGeo, bandColorMat);
-    knot.position.set(-0.355, headY + 0.16, 0);
+    knot.position.set(-0.395, headY + 0.17, 0);
     g.add(knot);
     for (const sz of [-1, 1]) {
       const tail = new THREE.Mesh(sc.headbandTailGeo, sz < 0 ? sc.headbandWhiteMat : bandColorMat);
-      tail.position.set(-0.42, headY + 0.09, sz * 0.045);
+      tail.position.set(-0.46, headY + 0.10, sz * 0.045);
       tail.rotation.set(sz * 0.35, 0, -0.55);
       g.add(tail);
     }
 
-    // Lively layered spiky hair tufts emerging cleanly above the band
-    const topCap = new THREE.Mesh(sc.hairCapShortGeo, hairMat);
-    topCap.scale.set(0.94, 0.72, 1.01);
-    topCap.position.set(-0.01, headY + 0.165, 0);
-    g.add(topCap);
-
+    // Lively layered spiky tufts emerging cleanly from the crown above the band
     const tufts = [
-      [0.14, 0.35, 0.0, -0.45, 0.0, 1.05],
-      [0.11, 0.33, -0.14, -0.35, -0.32, 0.92],
-      [0.11, 0.33, 0.14, -0.35, 0.32, 0.92],
-      [-0.02, 0.38, 0.0, -0.12, 0.0, 1.12],
-      [-0.04, 0.35, -0.17, -0.1, -0.45, 0.96],
-      [-0.04, 0.35, 0.17, -0.1, 0.45, 0.96],
-      [-0.16, 0.32, 0.0, 0.32, 0.0, 0.95],
+      [0.14, 0.37, 0.0, -0.45, 0.0, 1.06],
+      [0.11, 0.35, -0.14, -0.35, -0.32, 0.94],
+      [0.11, 0.35, 0.14, -0.35, 0.32, 0.94],
+      [-0.02, 0.40, 0.0, -0.12, 0.0, 1.14],
+      [-0.04, 0.37, -0.17, -0.1, -0.45, 0.98],
+      [-0.04, 0.37, 0.17, -0.1, 0.45, 0.98],
+      [-0.16, 0.34, 0.0, 0.32, 0.0, 0.96],
     ];
     for (const [ox, oy, oz, rz, rx, s] of tufts) {
       const spk = new THREE.Mesh(sc.spikeGeo, hairMat);
@@ -967,109 +960,122 @@ function buildHairGroup(THREE, hairStyle, hairColor, isGk, teamAccentColor = '#d
       roughness: 0.68,
     });
 
-    // Smooth fitted athletic cap dome (y >= headY + 0.14, strictly above brows & glasses)
+    // ONLY capDomeGeo outer shell (R_cap = R_head * 1.092 + 0.018 — zero full-size hair cap underneath!)
     const dome = new THREE.Mesh(sc.capDomeGeo, hairMat);
-    dome.scale.set(1.01, 0.98, 1.07);
-    dome.position.set(-0.005, headY + 0.135, 0);
+    dome.scale.set(HEAD_SCALE_X, 1.0, HEAD_SCALE_Z);
+    dome.position.set(-0.002, headY + 0.006, 0);
+    dome.rotation.z = 0.08;
     g.add(dome);
 
     // Subtle front emblem/panel accent
     const frontAccent = new THREE.Mesh(sc.capFrontGeo, sc.whiteMat);
     frontAccent.scale.set(0.32, 0.62, 0.72);
-    frontAccent.position.set(0.33, headY + 0.285, 0);
+    frontAccent.position.set(0.356, headY + 0.288, 0);
     frontAccent.rotation.z = 0.42;
     g.add(frontAccent);
 
-    // Top button
+    // Top button seated squarely on outer cap crown
     const topBtn = new THREE.Mesh(sc.capBtnGeo, capTrimMat);
-    topBtn.position.set(-0.005, headY + 0.495, 0);
+    topBtn.position.set(-0.004, headY + 0.398, 0);
     g.add(topBtn);
 
-    // Back strap
+    // Back strap strictly outside rear cap rim
     const strap = new THREE.Mesh(sc.capStrapGeo, sc.whiteMat);
-    strap.position.set(-0.36, headY + 0.155, 0);
+    strap.position.set(-0.382, headY + 0.14, 0);
     g.add(strap);
 
-    // Curved sculpted front visor tilted slightly upward so it NEVER blocks eyes or clips glasses
+    // Curved sculpted front visor extending forward (+X), tilted slightly up above eyebrows/glasses
     const visor = new THREE.Mesh(sc.capVisorGeo, capTrimMat);
     visor.rotation.y = Math.PI * 0.5;
-    visor.position.set(0.285, headY + 0.185, 0);
+    visor.position.set(0.295, headY + 0.188, 0);
     visor.rotation.z = 0.08;
     g.add(visor);
 
-    // Neat small side & back hair fringes peeking out beneath cap rim
+    // Lower hair fringes strictly BELOW the cap rim (zero overlap / zero Z-fighting!)
     for (const sz of [-1, 1]) {
       const sideHair = new THREE.Mesh(sc.capFringeSideGeo, underHairMat);
-      sideHair.position.set(0.02, headY + 0.075, sz * 0.342);
+      sideHair.position.set(0.02, headY + 0.025, sz * 0.348);
       sideHair.rotation.z = 0.08;
       g.add(sideHair);
     }
     const backHair = new THREE.Mesh(sc.capFringeBackGeo, underHairMat);
-    backHair.position.set(-0.335, headY + 0.085, 0);
-    backHair.rotation.z = 0.22;
+    backHair.position.set(-0.355, headY + 0.03, 0);
+    backHair.rotation.z = 0.18;
     g.add(backHair);
   }
 
   return g;
 }
 
-// ==================== UPGRADED GLASSES (ZERO CLIPPING WITH ANY HAIR OR CAP) ====================
+// ==================== PARAMETRIC MIDPOINT-VECTOR GLASSES (ZERO PROTRUSION) ====================
 function buildGlassesGroup(THREE, glassesStyle) {
   const g = new THREE.Group();
   if (!glassesStyle || glassesStyle === 'none') return g;
   const sc = ensureSharedCache(THREE);
-  const headY = 0.328; // Aligned precisely with eyes inside headPivot
-  const gx = 0.326;    // Snug against nose bridge, cleanly below bangs/headband/visor
 
-  if (glassesStyle === 'classic') {
-    for (const sz of [-1, 1]) {
+  // Local head space: forward = +X, up = +Y, left/right = +-Z
+  const frontX = FACE_FRONT_X + 0.036;            // 0.377 — cleanly ahead of eye glints (0.355) & nose (0.372)
+  const frameY = EYE_Y - 0.006;                   // 0.322 — centered on eyes, safely below eyebrows (0.406 bottom)
+  const rimOuterZ = EYE_Z + 0.092;                // 0.220 — exact outer rim edge on both sides
+  const cheekX = 0.225;
+  const cheekY = frameY + 0.012;                  // 0.334
+  const cheekZ = 0.364;                           // strictly outside cheek/temple ellipse
+  const earTopX = EAR_X;                          // -0.020
+  const earTopY = EAR_Y + EAR_RADIUS_Y * 0.6;     // 0.340 — resting cleanly atop ear
+  const earTopZ = 0.404;                          // strictly > HEAD_HALF_W_Z * 1.09 (0.402) — zero hair/ear clipping!
+  const hookX = -0.076;
+  const hookY = 0.286;
+  const hookZ = 0.398;
+
+  const isClassic = glassesStyle === 'classic';
+  const armThick = isClassic ? 0.013 : 0.019;
+  const armHeight = isClassic ? 0.014 : 0.016;
+
+  for (const sz of [-1, 1]) {
+    if (isClassic) {
       const rim = new THREE.Mesh(sc.classicRimGeo, sc.glassesFrameMat);
-      rim.rotation.y = Math.PI / 2 - sz * 0.14;
-      rim.scale.set(1.06, 0.92, 1.0);
-      rim.position.set(gx - 0.008, headY, sz * 0.13);
+      rim.rotation.y = Math.PI / 2 - sz * 0.1;
+      rim.scale.set(1.0, 0.78, 1.0);
+      rim.position.set(frontX - 0.008, frameY - 0.004, sz * EYE_Z);
       g.add(rim);
 
       const lens = new THREE.Mesh(sc.classicLensGeo, sc.classicLensMat);
-      lens.rotation.y = Math.PI / 2 - sz * 0.14;
-      lens.scale.set(1.06, 0.92, 1.0);
-      lens.position.set(gx - 0.006, headY, sz * 0.13);
+      lens.rotation.y = Math.PI / 2 - sz * 0.1;
+      lens.scale.set(1.0, 0.78, 1.0);
+      lens.position.set(frontX - 0.006, frameY - 0.004, sz * EYE_Z);
       g.add(lens);
-
-      // Slender temples resting snugly onto ears (z = +-0.35, y = 0.285)
-      const temple = new THREE.Mesh(sc.classicTempleGeo, sc.glassesFrameMat);
-      temple.position.set(gx - 0.172, headY - 0.012, sz * 0.305);
-      temple.rotation.set(0, -sz * 0.26, -0.09);
-      g.add(temple);
-    }
-    const bridge = new THREE.Mesh(sc.classicBridgeGeo, sc.glassesFrameMat);
-    bridge.rotation.x = Math.PI / 2;
-    bridge.position.set(gx + 0.004, headY + 0.01, 0);
-    g.add(bridge);
-  } else if (glassesStyle === 'sunglasses') {
-    for (const sz of [-1, 1]) {
+    } else if (glassesStyle === 'sunglasses') {
       const frame = new THREE.Mesh(sc.sunFrameGeo, sc.glassesFrameMat);
-      frame.position.set(gx - 0.006, headY - 0.004, sz * 0.132);
-      frame.rotation.y = -sz * 0.16;
+      frame.position.set(frontX - 0.006, frameY - 0.002, sz * EYE_Z);
+      frame.rotation.y = -sz * 0.1;
       g.add(frame);
 
       const lens = new THREE.Mesh(sc.sunLensGeo, sc.sunglassLensMat);
-      lens.position.set(gx - 0.002, headY - 0.004, sz * 0.132);
-      lens.rotation.y = -sz * 0.16;
+      lens.position.set(frontX - 0.002, frameY - 0.002, sz * EYE_Z);
+      lens.rotation.y = -sz * 0.1;
       g.add(lens);
-
-      // Sculpted dark temples resting snugly onto ears
-      const temple = new THREE.Mesh(sc.sunTempleGeo, sc.glassesFrameMat);
-      temple.position.set(gx - 0.172, headY + 0.01, sz * 0.308);
-      temple.rotation.set(0, -sz * 0.26, -0.1);
-      g.add(temple);
     }
-    const browBar = new THREE.Mesh(sc.sunBrowGeo, sc.glassesFrameMat);
-    browBar.position.set(gx + 0.004, headY + 0.056, 0);
-    g.add(browBar);
 
-    const bridge = new THREE.Mesh(sc.sunBridgeGeo, sc.glassesFrameMat);
-    bridge.position.set(gx + 0.006, headY + 0.01, 0);
-    g.add(bridge);
+    // Explicit 2-endpoint vector bars strictly decreasing in X (zero vertices can protrude forward!)
+    const pStart = new THREE.Vector3(frontX - 0.016, frameY + 0.008, sz * rimOuterZ);
+    const pCheek = new THREE.Vector3(cheekX, cheekY, sz * cheekZ);
+    const pEar = new THREE.Vector3(earTopX, earTopY, sz * earTopZ);
+    const pHook = new THREE.Vector3(hookX, hookY, sz * hookZ);
+
+    addGlassesBar(THREE, g, pStart, pCheek, sc.unitSegBoxGeo, sc.glassesFrameMat, armThick, armHeight);
+    addGlassesBar(THREE, g, pCheek, pEar, sc.unitSegBoxGeo, sc.glassesFrameMat, armThick, armHeight);
+    addGlassesBar(THREE, g, pEar, pHook, sc.unitSegBoxGeo, sc.glassesFrameMat, armThick * 0.9, armHeight * 0.9);
+  }
+
+  // Nose bridge cleanly ahead of nose bump
+  const bridgeA = new THREE.Vector3(frontX + 0.002, frameY + 0.012, -0.042);
+  const bridgeB = new THREE.Vector3(frontX + 0.002, frameY + 0.012, 0.042);
+  addGlassesBar(THREE, g, bridgeA, bridgeB, sc.unitSegBoxGeo, sc.glassesFrameMat, 0.013, 0.013);
+
+  if (glassesStyle === 'sunglasses') {
+    const browBar = new THREE.Mesh(sc.sunBrowGeo, sc.glassesFrameMat);
+    browBar.position.set(frontX + 0.002, frameY + 0.056, 0);
+    g.add(browBar);
   }
 
   return g;
@@ -1198,14 +1204,16 @@ export function buildToyCharacterMesh(THREE, opts = {}) {
   shoulderCap.position.y = 1.185;
   torsoGroup.add(shoulderCap);
 
+  // Snug raised neck collar strictly above shoulderCap all 360° (zero back-of-neck bleed!)
   const collar = new THREE.Mesh(sc.collarRingGeo, collarMat);
+  collar.scale.set(0.94, 1.0, 1.04);
   collar.rotation.x = Math.PI / 2;
-  collar.position.y = 1.24;
+  collar.position.y = 1.298;
   torsoGroup.add(collar);
 
   for (const sz of [-1, 1]) {
     const vTab = new THREE.Mesh(sc.vNeckTabGeo, collarMat);
-    vTab.position.set(0.228, 1.168, sz * 0.025);
+    vTab.position.set(0.242, 1.215, sz * 0.024);
     vTab.rotation.set(sz * 0.48, 0, -0.34);
     torsoGroup.add(vTab);
   }

@@ -1,5 +1,5 @@
 // Overhead 3D straight base-vector aim + Ball Strike Point (hitX, hitY) & live Goalkeeper rail controls
-import { buildPlanFromAim, clampStrikePoint } from './math.js?v=20261226_sokaknet';
+import { buildPlanFromAim, clampStrikePoint } from './math.js?v=20261226_charfix3';
 
 export class InputController {
   constructor(canvas, renderer, callbacks) {
