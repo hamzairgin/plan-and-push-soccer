@@ -44,10 +44,12 @@ export class PeerMultiplayer {
     this.teamSize = 3;
     this.arena = DEFAULT_ARENA;
     this.teamKits = { ...DEFAULT_TEAM_KITS };
-    this.kitVotes = { blue: {}, red: {} };
+    this.kitVotes = {}; // authoritative { [peerId]: { peerId, team, kitId, name } }
     this.kitVoteTimer = null;
+    this.kitVoteFinalizeTimer = null;
     this.kitVoteInterval = null;
     this.kitVoteDeadline = 0;
+    this.wasKicked = false;
     this.fillBots = true;
     this.lobbyState = 'lobby';
     this.slots = {};
@@ -125,6 +127,10 @@ export class PeerMultiplayer {
       clearTimeout(this.kitVoteTimer);
       this.kitVoteTimer = null;
     }
+    if (this.kitVoteFinalizeTimer) {
+      clearTimeout(this.kitVoteFinalizeTimer);
+      this.kitVoteFinalizeTimer = null;
+    }
     if (this.kitVoteInterval) {
       clearInterval(this.kitVoteInterval);
       this.kitVoteInterval = null;
@@ -178,6 +184,48 @@ export class PeerMultiplayer {
         this.peer.destroy();
       } catch {}
       this.peer = null;
+    }
+  }
+
+  kickGuest(cid) {
+    if (!this.isHost || !cid || cid === 'host') return false;
+    const g = this.guests.get(cid);
+    if (!g) return false;
+    this._sendRel(g.rel, { type: 'kick', message: 'Odadan çıkarıldınız.' });
+    this.guests.delete(cid);
+    for (const sid of Object.keys(this.slots)) {
+      if (this.slots[sid].clientId === cid) delete this.slots[sid];
+    }
+    delete this.kitVotes[cid];
+    if (this.hostSim) {
+      this.hostSim.releaseClientToBot(cid);
+    }
+    setTimeout(() => {
+      try {
+        g.fast?.close();
+      } catch {}
+      try {
+        g.rel?.close();
+      } catch {}
+    }, 120);
+    if (this.lobbyState === 'lobby') {
+      this._broadcastLobby();
+    }
+    return true;
+  }
+
+  returnToLobby() {
+    if (!this.isHost) return;
+    this._stopHostLoop();
+    this._stopKitVoteTimers();
+    this.hostSim = null;
+    this.lobbyState = 'lobby';
+    this.lastTurnStartPkt = null;
+    this.kitVotes = {};
+    const msg = { type: 'return_to_lobby', lobby: this._buildLobbyState() };
+    this._emit(msg);
+    for (const g of this.guests.values()) {
+      this._sendRel(g.rel, msg);
     }
   }
 
@@ -765,6 +813,13 @@ export class PeerMultiplayer {
         if (msg.type === 'room_joined') {
           this.clientId = msg.clientId;
         }
+        if (msg.type === 'kick') {
+          this.wasKicked = true;
+          const kickMsg = msg.message || 'Odadan çıkarıldınız.';
+          this._cleanupPeer();
+          this._emit({ type: 'kicked', message: kickMsg });
+          return;
+        }
         this._emit(msg);
       };
 
@@ -787,6 +842,10 @@ export class PeerMultiplayer {
       fast.on('data', onData);
 
       rel.on('close', () => {
+        if (this.wasKicked) {
+          this.wasKicked = false;
+          return;
+        }
         this._cleanupPeer();
         this._emit({ type: 'error', message: 'Host disconnected from the room.' });
         this._emit({ type: 'room_left' });
@@ -896,9 +955,10 @@ export class PeerMultiplayer {
       counts.blue[id] = 0;
       counts.red[id] = 0;
     }
-    for (const team of ['blue', 'red']) {
-      for (const v of Object.values(this.kitVotes[team] || {})) {
-        if (counts[team][v] !== undefined) counts[team][v] += 1;
+    for (const entry of Object.values(this.kitVotes || {})) {
+      if (!entry || !counts[entry.team]) continue;
+      if (counts[entry.team][entry.kitId] !== undefined) {
+        counts[entry.team][entry.kitId] += 1;
       }
     }
     return counts;
@@ -908,21 +968,30 @@ export class PeerMultiplayer {
     const slot = this._findClientSlot(cid);
     if (!slot) return;
     const safeKit = sanitizeKitId(kitId, DEFAULT_TEAM_KITS[slot.info.team]);
-    this.kitVotes[slot.info.team][cid] = safeKit;
+    this.kitVotes[cid] = {
+      peerId: cid,
+      team: slot.info.team,
+      kitId: safeKit,
+      name: slot.info.name || (cid === 'host' ? this.myName : 'Oyuncu'),
+    };
     const counts = this._countTeamVotes();
-    const msg = { type: 'kit_votes_update', counts };
+    const votesCopy = {};
+    for (const [k, v] of Object.entries(this.kitVotes)) {
+      votesCopy[k] = { ...v };
+    }
+    const msg = { type: 'kit_votes_sync', votes: votesCopy, counts };
     this._emit(msg);
     for (const g of this.guests.values()) {
       this._sendRel(g.rel, msg);
     }
 
-    // Finish early if every connected human slot has cast a vote
+    // Finish gracefully 650ms after every connected human slot has voted so everyone sees the final vote
     const allHumanCids = Object.values(this.slots).map((s) => s.clientId).filter(Boolean);
-    const allVoted = allHumanCids.every(
-      (id) => this.kitVotes.blue[id] !== undefined || this.kitVotes.red[id] !== undefined
-    );
-    if (allVoted && allHumanCids.length > 0) {
-      this._finalizeKitVoting();
+    const allVoted = allHumanCids.every((id) => Boolean(this.kitVotes[id]));
+    if (allVoted && allHumanCids.length > 0 && !this.kitVoteFinalizeTimer) {
+      this.kitVoteFinalizeTimer = setTimeout(() => {
+        this._finalizeKitVoting();
+      }, 650);
     }
   }
 
@@ -940,7 +1009,26 @@ export class PeerMultiplayer {
   _finalizeKitVoting() {
     if (!this.isHost || this.lobbyState !== 'kit_voting') return;
     this._stopKitVoteTimers();
-    this.teamKits = resolveTeamKits(this.kitVotes.blue, this.kitVotes.red);
+    const blueVotes = {};
+    const redVotes = {};
+    for (const entry of Object.values(this.kitVotes || {})) {
+      if (!entry) continue;
+      if (entry.team === 'blue') blueVotes[entry.peerId] = entry.kitId;
+      else if (entry.team === 'red') redVotes[entry.peerId] = entry.kitId;
+    }
+    this.teamKits = resolveTeamKits(blueVotes, redVotes);
+
+    // Broadcast authoritative resolved kit selection before match_started
+    const resultMsg = {
+      type: 'kit_vote_result',
+      teamAKit: this.teamKits.blue,
+      teamBKit: this.teamKits.red,
+      teamKits: { ...this.teamKits },
+    };
+    this._emit(resultMsg);
+    for (const g of this.guests.values()) {
+      this._sendRel(g.rel, resultMsg);
+    }
 
     this.lobbyState = 'playing';
     this.lastTurnStartPkt = null;
@@ -948,7 +1036,7 @@ export class PeerMultiplayer {
     this.hostSim = new MatchSimulation({
       teamSize: this.teamSize,
       arena: this.arena,
-      teamKits: this.teamKits,
+      teamKits: { ...this.teamKits },
       slotAssignments: this.slots,
     });
 
@@ -960,7 +1048,7 @@ export class PeerMultiplayer {
       team: hostSlot ? hostSlot.info.team : 'blue',
       teamSize: this.teamSize,
       arena: this.arena,
-      teamKits: this.teamKits,
+      teamKits: { ...this.teamKits },
       code: this.roomCode,
       slots: this.slots,
       isHost: true,
@@ -975,7 +1063,7 @@ export class PeerMultiplayer {
         team: gSlot ? gSlot.info.team : 'blue',
         teamSize: this.teamSize,
         arena: this.arena,
-        teamKits: this.teamKits,
+        teamKits: { ...this.teamKits },
         code: this.roomCode,
         slots: this.slots,
         isHost: false,
@@ -1000,7 +1088,7 @@ export class PeerMultiplayer {
     // Open 8-second "Soyunma Odası — Forma Oylaması" before kickoff!
     this._stopKitVoteTimers();
     this.lobbyState = 'kit_voting';
-    this.kitVotes = { blue: {}, red: {} };
+    this.kitVotes = {};
     this.kitVoteDeadline = Date.now() + 8000;
     const counts = this._countTeamVotes();
     const hostSlot = this._findClientSlot('host');
@@ -1008,6 +1096,7 @@ export class PeerMultiplayer {
     this._emit({
       type: 'kit_voting_start',
       duration: 8,
+      votes: {},
       counts,
       myTeam: hostSlot ? hostSlot.info.team : 'blue',
     });
@@ -1016,6 +1105,7 @@ export class PeerMultiplayer {
       this._sendRel(g.rel, {
         type: 'kit_voting_start',
         duration: 8,
+        votes: {},
         counts,
         myTeam: gSlot ? gSlot.info.team : 'blue',
       });

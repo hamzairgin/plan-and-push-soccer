@@ -62,9 +62,10 @@ export function computeBallLaunchParams(action, length, hitX = 0, hitY = 0, cust
 
   const baseLowVy = isShoot ? 0.55 + powerFrac * 0.65 : 0.3 + powerFrac * 0.35;
   const maxChipVy = isShoot ? PHYSICS.CHIP_MAX_VY_SHOOT : PHYSICS.CHIP_MAX_VY_PASS;
+  const chipShape = isShoot ? Math.pow(chip, 1.05) : Math.pow(chip, 0.85);
   const vy =
     chip > 0.02
-      ? baseLowVy + chip * (maxChipVy - baseLowVy) * (0.65 + 0.35 * powerFrac)
+      ? baseLowVy + chipShape * (maxChipVy - baseLowVy) * (0.65 + 0.35 * powerFrac)
       : Math.max(0.18, baseLowVy * (1 - topspin * 0.65));
 
   const dragMult = 1 - topspin * 0.22 + chip * 0.18;
@@ -340,35 +341,41 @@ export function minDistToCurve(plan, px, pz, samples = 14) {
 }
 
 /**
- * Keeps a point inside the rounded-rectangle arena perimeter (excluding goal mouths).
+ * Resolves collision against circular cylindrical pinball bumpers centered directly
+ * on all 4 pitch corner vertices (sx * halfL, sz * halfW).
  */
 export function resolveCornerBevel(x, z, pitch, radius) {
-  const cornerL = pitch.halfL - PHYSICS.CORNER_BEVEL;
-  const cornerW = pitch.halfW - PHYSICS.CORNER_BEVEL;
-  if (Math.abs(x) > cornerL && Math.abs(z) > cornerW) {
-    const sx = x >= 0 ? 1 : -1;
-    const sz = z >= 0 ? 1 : -1;
-    const dx = Math.abs(x) - cornerL;
-    const dz = Math.abs(z) - cornerW;
-    const maxSum = PHYSICS.CORNER_BEVEL - radius;
-    const sum = (dx + dz) * Math.SQRT1_2;
-    if (sum > maxSum) {
-      const pen = sum - maxSum;
-      const nx = -sx * Math.SQRT1_2;
-      const nz = -sz * Math.SQRT1_2;
-      return { hit: true, x: x + nx * pen, z: z + nz * pen, nx, nz };
+  const bumperR = PHYSICS.CORNER_BUMPER_RADIUS || PHYSICS.CORNER_BEVEL || 2.15;
+  const sx = x >= 0 ? 1 : -1;
+  const sz = z >= 0 ? 1 : -1;
+  const cx = sx * pitch.halfL;
+  const cz = sz * pitch.halfW;
+  const dx = x - cx;
+  const dz = z - cz;
+  const dist = Math.hypot(dx, dz);
+  const minDist = bumperR + radius;
+  if (dist < minDist) {
+    let nx;
+    let nz;
+    if (dist > 1e-5) {
+      nx = dx / dist;
+      nz = dz / dist;
+    } else {
+      nx = -sx * Math.SQRT1_2;
+      nz = -sz * Math.SQRT1_2;
     }
+    return { hit: true, x: cx + nx * minDist, z: cz + nz * minDist, nx, nz };
   }
   return { hit: false, x, z, nx: 0, nz: 0 };
 }
 
 /**
  * Evaluates a goalkeeper's smooth outward-bowing curved arc track in front of the goal mouth.
- * Connects near the left post, curves slightly forward into the 6-yard area at center, and returns near the right post.
+ * Supports explicit goalSideSign (-1 left, +1 right) for halftime side swaps.
  * Returns position (x, z), outward normal (nx, nz), facing angle, unit tangent (tx, tz) along +Z, and maxZ.
  */
-export function evalGkArc(pitch, team, zInput = 0) {
-  const sign = team === 'blue' ? -1 : 1;
+export function evalGkArc(pitch, team, zInput = 0, goalSideSign = null) {
+  const sign = goalSideSign === -1 || goalSideSign === 1 ? goalSideSign : (team === 'blue' ? -1 : 1);
   const maxZ = Math.max(0.8, pitch.goalHalfW - PHYSICS.GK_RADIUS * 0.65);
   const z = clamp(Number(zInput) || 0, -maxZ, maxZ);
   const u = z / maxZ; // [-1, 1]
@@ -383,7 +390,7 @@ export function evalGkArc(pitch, team, zInput = 0) {
   const tz = 1 / tLen;
 
   // Outward normal pointing into the pitch (toward midfield)
-  const outSign = team === 'blue' ? 1 : -1;
+  const outSign = -sign;
   let nx = outSign * tz;
   let nz = -outSign * tx;
   const nLen = Math.hypot(nx, nz) || 1;

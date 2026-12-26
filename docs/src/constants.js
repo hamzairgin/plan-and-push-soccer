@@ -67,6 +67,9 @@ export const TIMINGS = {
   PLAN_DURATION: 6.0,
   EXEC_DURATION: 2.8,
   GOAL_CELEBRATION_DURATION: 2.4,
+  HALFTIME_BANNER_DURATION: 2.6,
+  MATCH_REAL_DURATION: 180.0,
+  HALFTIME_REAL_SEC: 90.0,
   SETTLE_MIN_TIME: 1.1,
   AI_PLAN_DELAY: 0.42,
 };
@@ -83,6 +86,7 @@ export const PHYSICS = {
   BALL_RADIUS: 0.38,
   POST_RADIUS: 0.22,
   CORNER_BEVEL: 2.15,
+  CORNER_BUMPER_RADIUS: 2.15,
 
   MAX_MOVE_DIST: 7.5,
   MAX_DRIBBLE_DIST: 6.2,
@@ -119,9 +123,10 @@ export const PHYSICS = {
   GRAVITY: 26.0,
   BALL_BOUNCE_Y: 0.54,
   PLAYER_HEIGHT: 1.85,
-  GK_REACH_HEIGHT: 2.35,
-  CHIP_MAX_VY_SHOOT: 13.8,
-  CHIP_MAX_VY_PASS: 11.4,
+  GK_REACH_HEIGHT: 2.4,
+  GK_DIVE_REACH_HEIGHT: 2.95,
+  CHIP_MAX_VY_SHOOT: 21.5,
+  CHIP_MAX_VY_PASS: 17.5,
   TOPSPIN_SPEED_BONUS: 0.1,
   BACKSPIN_BOUNCE_BRAKE: 0.28,
   KICK_IMMUNITY_TIME: 0.24,
@@ -198,11 +203,12 @@ export function getMaxRangeForAction(action) {
   }
 }
 
-export function isInOpponentPenaltyBox(player, pitch) {
+export function isInOpponentPenaltyBox(player, pitch, sidesSwapped = false) {
   if (!player || !pitch || player.role !== 'outfield') return false;
   const inZ = Math.abs(player.z) <= pitch.penaltyW + 0.35;
   if (!inZ) return false;
-  if (player.team === 'blue') {
+  const attackDir = (player.team === 'blue' ? 1 : -1) * (sidesSwapped ? -1 : 1);
+  if (attackDir > 0) {
     return player.x >= pitch.halfL - pitch.penaltyL - 0.35;
   }
   return player.x <= -pitch.halfL + pitch.penaltyL + 0.35;
@@ -211,7 +217,7 @@ export function isInOpponentPenaltyBox(player, pitch) {
 export function canUseFirstTimeShot(player, snapshot) {
   if (!player || !snapshot || player.role !== 'outfield') return false;
   if (snapshot.ball.ownerId === player.id) return false;
-  if (!isInOpponentPenaltyBox(player, snapshot.pitch)) return false;
+  if (!isInOpponentPenaltyBox(player, snapshot.pitch, Boolean(snapshot.sidesSwapped))) return false;
 
   const owner = snapshot.ball.ownerId
     ? snapshot.players.find((p) => p.id === snapshot.ball.ownerId)

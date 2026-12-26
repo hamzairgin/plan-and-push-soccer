@@ -78,14 +78,21 @@ html, body {
   white-space: nowrap;
   z-index: 1;
 }
-.player-tag.blue { background: var(--team-blue-kit, var(--blue)); color: var(--team-blue-kit-ink, #fff); }
-.player-tag.red { background: var(--team-red-kit, var(--red)); color: var(--team-red-kit-ink, #fff); }
-.player-tag.is-gk { background: #16c47f; color: #fff; }
-.player-tag.red.is-gk { background: #7c3aed; color: #fff; }
+.player-tag.blue {
+  background: var(--team-blue-kit, var(--blue));
+  color: var(--team-blue-kit-ink, #fff);
+  border-color: var(--team-blue-kit-border, #fff);
+}
+.player-tag.red {
+  background: var(--team-red-kit, var(--red));
+  color: var(--team-red-kit-ink, #fff);
+  border-color: var(--team-red-kit-border, #fff);
+}
+.player-tag.is-gk { background: #16c47f; color: #fff; border-color: #fff; }
+.player-tag.red.is-gk { background: #7c3aed; color: #fff; border-color: #fff; }
 .player-tag.is-you {
-  background: #082032;
-  color: #00f0ff;
-  border-color: #00f0ff;
+  border-color: #ffd43b;
+  box-shadow: 0 0 0 2px rgba(255, 212, 59, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
   font-size: 12px;
   padding: 2px 10px;
   z-index: 6;
@@ -601,6 +608,30 @@ html, body {
   flex-direction: column;
   gap: 6px;
 }
+.slot-row {
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+}
+.slot-row .slot-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.slot-kick-btn {
+  flex: 0 0 34px;
+  border: 2px solid #ffa8a8;
+  background: #fff5f5;
+  color: #c92a2a;
+  font-weight: 950;
+  font-size: 14px;
+  border-radius: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 0 rgba(201, 42, 42, 0.16);
+}
+.slot-kick-btn:hover { background: #ffe3e3; }
 .slot-btn {
   display: flex;
   justify-content: space-between;
@@ -679,6 +710,17 @@ html, body {
 .blue-side .score-num { background: var(--team-blue-kit, var(--blue)); color: var(--team-blue-kit-ink, #fff); }
 .red-side .score-num { background: var(--team-red-kit, var(--red)); color: var(--team-red-kit-ink, #fff); }
 .score-mid { display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.clock-badge {
+  font-size: 12px;
+  font-weight: 950;
+  font-variant-numeric: tabular-nums;
+  background: #0d1b2a;
+  color: #7bf1a8;
+  padding: 1px 7px;
+  border-radius: 7px;
+  line-height: 1.25;
+  letter-spacing: 0.4px;
+}
 .mini-badge {
   font-size: 9px;
   font-weight: 900;
@@ -880,7 +922,7 @@ html, body {
   border-radius: 50%;
   cursor: crosshair;
   touch-action: none;
-  overflow: hidden;
+  overflow: visible;
   flex-shrink: 0;
   box-shadow: inset 0 -6px 12px rgba(0, 0, 0, 0.32), 0 4px 10px rgba(0, 0, 0, 0.35);
 }
@@ -888,6 +930,8 @@ html, body {
   width: 100%;
   height: 100%;
   display: block;
+  border-radius: 50%;
+  overflow: hidden;
   pointer-events: none;
 }
 .strike-reticle {
@@ -1108,6 +1152,9 @@ html, body {
 .bottom-status-pill.phase-goal {
   background: linear-gradient(135deg, rgba(235, 175, 0, 0.92), rgba(245, 95, 38, 0.92));
 }
+.bottom-status-pill.phase-halftime {
+  background: linear-gradient(135deg, rgba(102, 51, 204, 0.92), rgba(37, 137, 255, 0.92));
+}
 .bottom-status-pill.phase-match_end {
   background: linear-gradient(135deg, rgba(32, 195, 102, 0.92), rgba(20, 138, 72, 0.92));
 }
@@ -1243,6 +1290,43 @@ html, body {
 .trophy-icon { font-size: 62px; margin-bottom: 6px; }
 .end-title { font-size: 38px; font-weight: 950; margin: 0; }
 .end-score { font-size: 46px; font-weight: 950; color: var(--blue); margin: 10px 0 20px; }
+.end-actions-row { flex-wrap: nowrap; }
+.home-icon-btn {
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 46px;
+}
+.global-toast {
+  position: fixed;
+  top: max(18px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 120;
+  background: rgba(15, 28, 46, 0.94);
+  border: 2.5px solid #ffd43b;
+  color: #fff;
+  padding: 9px 18px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 900;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.kit-voters-line {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #1864ab;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 12px;
+}
 
 /* Hide keyboard shortcut badges & scale down nameplates on touch / compact screens */
 @media (pointer: coarse), (max-height: 520px) {

@@ -9,9 +9,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Plan &amp; Push Soccer" />
   <meta name="theme-color" content="#0d1b2a" />
-  <link rel="manifest" href="manifest.json?v=20261225_v4" />
+  <link rel="manifest" href="manifest.json?v=20261226_v5" />
   <title>Plan &amp; Push Soccer 3D</title>
-  <link rel="stylesheet" href="styles.css?v=20261225_v4" />
+  <link rel="stylesheet" href="styles.css?v=20261226_v5" />
 </head>
 <body>
   <canvas id="game-canvas"></canvas>
@@ -353,6 +353,7 @@
           <span id="score-blue" class="score-num">0</span>
         </div>
         <div class="score-mid">
+          <span id="hud-clock" class="clock-badge">00'</span>
           <span id="hud-mode-badge" class="mini-badge">3v3</span>
           <span id="hud-turn" class="turn-text">Tur 1</span>
         </div>
@@ -591,14 +592,22 @@
       <div class="trophy-icon">🏆</div>
       <h2 id="end-title" class="end-title">BLUE WINS!</h2>
       <div id="end-score" class="end-score">5 — 2</div>
-      <div class="modal-actions center-actions">
-        <button id="btn-end-rematch" class="cta-btn btn-emerald small-cta">Play Again</button>
-        <button id="btn-end-menu" class="sec-btn">Main Menu</button>
+      <div class="modal-actions center-actions end-actions-row">
+        <button id="btn-end-rematch" class="cta-btn btn-emerald small-cta">Rematch</button>
+        <button id="btn-end-lobby" class="sec-btn">Lobby</button>
+        <button id="btn-end-menu" class="sec-btn home-icon-btn" title="Ana Menü" aria-label="Ana Menü">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 10.5L12 3l9 7.5"></path>
+            <path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5"></path>
+          </svg>
+        </button>
       </div>
     </div>
   </div>
 
-  <script src="vendor/peerjs.min.js?v=20261225_v4"></script>
-  <script type="module" src="src/main.js?v=20261225_v4"></script>
+  <div id="global-toast" class="global-toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="vendor/peerjs.min.js?v=20261226_v5"></script>
+  <script type="module" src="src/main.js?v=20261226_v5"></script>
 </body>
 </html>

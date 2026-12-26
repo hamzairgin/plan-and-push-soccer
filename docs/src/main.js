@@ -77,8 +77,10 @@ const state = {
   kitVoteMyTeam: 'blue',
   kitVoteSelected: 'turquoise_gold',
   kitVoteCounts: null,
+  kitVoteMap: {},
   kitVoteTickHandle: null,
   kitVoteEndAt: 0,
+  autBannerUntil: 0,
   pendingMatchStats: { goals: 0, assists: 0 },
   matchCompletedNormally: false,
   matchStatRecorded: false,
@@ -331,9 +333,9 @@ function updateStrikeWidgetUI(hitX, hitY) {
   const reticle = $('strike-reticle');
   const label = $('strike-label');
   if (!reticle || !label) return;
-  // Map hitX [-1,1] -> left [12%, 88%], hitY [-1,1] (bottom=-1, top=+1) -> top [88%, 12%]
-  const leftPct = 50 + hitX * 36;
-  const topPct = 50 - hitY * 36;
+  // Center-based clamping: the center of the green reticle reaches the full outer edge of the ball
+  const leftPct = 50 + hitX * 50;
+  const topPct = 50 - hitY * 50;
   reticle.style.left = `${leftPct}%`;
   reticle.style.top = `${topPct}%`;
 
@@ -454,11 +456,15 @@ function buildSimSnapshot(sim) {
   return {
     teamSize: sim.teamSize,
     arena: sim.arena || state.selectedArena,
+    teamKits: sim.teamKits || state.teamKits,
     pitch: sim.pitch,
     phase: sim.phase,
     phaseTimer: Math.max(0, sim.phaseTimer),
     phaseDuration: sim.phaseDuration,
     turnNumber: sim.turnNumber,
+    matchClockSec: sim.matchClockSec || 0,
+    half: sim.half || 1,
+    sidesSwapped: Boolean(sim.sidesSwapped),
     score: sim.score,
     lastScorerTeam: sim.lastScorerTeam,
     winnerTeam: sim.winnerTeam,
@@ -553,6 +559,27 @@ const net = new PeerMultiplayer({
     } else if (msg.type === 'lobby_state') {
       state.lobby = msg.lobby;
       renderLobby();
+    } else if (msg.type === 'kicked') {
+      state.lobby = null;
+      state.sim = null;
+      state.pingMs = null;
+      state.pendingMatchStats = { goals: 0, assists: 0 };
+      state.matchCompletedNormally = false;
+      resetTeamKitTheme();
+      showGlobalToast(msg.message || 'Odadan çıkarıldınız.', 3600);
+      showScreen('menu');
+    } else if (msg.type === 'return_to_lobby') {
+      state.sim = null;
+      state.lobby = msg.lobby;
+      state.lastShownEnd = false;
+      state.lastCountdownInt = null;
+      state.pendingMatchStats = { goals: 0, assists: 0 };
+      state.matchCompletedNormally = false;
+      resetTeamKitTheme();
+      input.resetTurn();
+      updateStrikeWidgetUI(0, 0);
+      renderLobby();
+      showScreen('lobby');
     } else if (msg.type === 'room_left') {
       state.lobby = null;
       state.sim = null;
@@ -564,10 +591,21 @@ const net = new PeerMultiplayer({
         showScreen('online');
       }
     } else if (msg.type === 'kit_voting_start') {
-      openOnlineKitVoting(msg.duration || 8, msg.counts, msg.myTeam || 'blue');
+      openOnlineKitVoting(msg.duration || 8, msg.counts, msg.myTeam || 'blue', msg.votes || {});
+    } else if (msg.type === 'kit_votes_sync') {
+      state.kitVoteCounts = msg.counts;
+      state.kitVoteMap = msg.votes || {};
+      renderKitVoteCards();
     } else if (msg.type === 'kit_votes_update') {
       state.kitVoteCounts = msg.counts;
       renderKitVoteCards();
+    } else if (msg.type === 'kit_vote_result') {
+      state.teamKits = msg.teamKits || {
+        blue: sanitizeKitId(msg.teamAKit, DEFAULT_TEAM_KITS.blue),
+        red: sanitizeKitId(msg.teamBKit, DEFAULT_TEAM_KITS.red),
+      };
+      applyTeamKitTheme(state.teamKits);
+      renderer.clearPlayerMeshes();
     } else if (msg.type === 'match_started') {
       stopKitVoteDisplayTimer();
       state.mode = 'online';
@@ -578,9 +616,11 @@ const net = new PeerMultiplayer({
       state.matchCompletedNormally = false;
       state.matchStatRecorded = false;
       state.lastGoalEventKey = '';
+      state.autBannerUntil = 0;
       state.pingMs = msg.isHost ? 0 : state.pingMs;
       state.teamKits = msg.teamKits || { ...DEFAULT_TEAM_KITS };
       applyTeamKitTheme(state.teamKits);
+      renderer.clearPlayerMeshes();
 
       if (msg.isHost) {
         // Host renders its authoritative simulation directly at 60 FPS!
@@ -657,6 +697,18 @@ const net = new PeerMultiplayer({
   },
 });
 
+let globalToastTimer = null;
+function showGlobalToast(text, durationMs = 3200) {
+  const el = $('global-toast');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.remove('hidden');
+  clearTimeout(globalToastTimer);
+  globalToastTimer = setTimeout(() => {
+    el.classList.add('hidden');
+  }, durationMs);
+}
+
 function showOnlineError(text) {
   $('p2p-status').classList.add('hidden');
   const target = state.screen === 'lobby' ? $('lobby-error') : $('online-error');
@@ -711,6 +763,8 @@ function renderLobby() {
   redWrap.innerHTML = '';
 
   lob.slots.forEach((slot) => {
+    const row = document.createElement('div');
+    row.className = 'slot-row';
     const btn = document.createElement('button');
     const isMe = slot.clientId === state.myClientId;
     btn.className = `slot-btn${isMe ? ' is-me' : ''}`;
@@ -730,7 +784,24 @@ function renderLobby() {
         net.pickSlot(slot.team, slot.role, slot.slotIndex);
       }
     });
-    (slot.team === 'blue' ? blueWrap : redWrap).appendChild(btn);
+    row.appendChild(btn);
+
+    if (isHost && slot.clientId && !slot.isHost) {
+      const kickBtn = document.createElement('button');
+      kickBtn.type = 'button';
+      kickBtn.className = 'slot-kick-btn';
+      kickBtn.title = `${slot.name} oyuncusunu odadan at`;
+      kickBtn.setAttribute('aria-label', `${slot.name} at`);
+      kickBtn.textContent = '✕';
+      kickBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        audio.playButton();
+        net.kickGuest(slot.clientId);
+      });
+      row.appendChild(kickBtn);
+    }
+
+    (slot.team === 'blue' ? blueWrap : redWrap).appendChild(row);
   });
 }
 
@@ -771,6 +842,26 @@ function processEvents(events, pitch) {
       audio.playSave();
       renderer.spawnBurst(ev.x, ev.z, 0x51cf66, 12, 5.2);
       renderer.addShake(0.3);
+    } else if (ev.type === 'out_high') {
+      audio.playBounce();
+      state.autBannerUntil = Date.now() + 1400;
+      const splash = $('goal-splash');
+      splash.classList.remove('is-assist-splash');
+      $('goal-splash-text').textContent = 'AUT!';
+      $('goal-splash-sub').textContent = 'Üstten Dışarı';
+      $('goal-splash-assist').classList.add('hidden');
+      splash.classList.remove('hidden');
+    } else if (ev.type === 'halftime') {
+      audio.playWhistle();
+      input.resetTurn();
+      updateStrikeWidgetUI(0, 0);
+      state.lastCountdownInt = null;
+      const splash = $('goal-splash');
+      splash.classList.remove('is-assist-splash');
+      $('goal-splash-text').textContent = 'DEVRE ARASI';
+      $('goal-splash-sub').textContent = 'HALF TIME — Kaleler Değişiyor!';
+      $('goal-splash-assist').classList.add('hidden');
+      splash.classList.remove('hidden');
     } else if (ev.type === 'goal') {
       audio.playGoalFanfare();
       renderer.spawnGoalConfetti(pitch, ev.team);
@@ -835,6 +926,8 @@ function updateHud(snap) {
   setHudText('score-red', snap.score.red);
   setHudText('hud-mode-badge', `${snap.teamSize}v${snap.teamSize}`);
   setHudText('hud-turn', `Tur ${snap.turnNumber}`);
+  const matchMin = Math.min(90, Math.floor((snap.matchClockSec || 0) / 2));
+  setHudText('hud-clock', `${String(matchMin).padStart(2, '0')}'`);
 
   const pill = $('bottom-status-pill');
   const pillCls = `bottom-status-pill phase-${snap.phase}`;
@@ -844,7 +937,7 @@ function updateHud(snap) {
   }
   const banner = $('phase-banner');
   const banCls = `phase-banner phase-${snap.phase}`;
-  if (hudCache.banCls !== banCls) {
+  if (banner && hudCache.banCls !== banCls) {
     hudCache.banCls = banCls;
     banner.className = banCls;
   }
@@ -855,9 +948,11 @@ function updateHud(snap) {
         ? 'PUSH!'
         : snap.phase === 'goal'
           ? 'GOL!'
-          : 'SONUÇ!';
+          : snap.phase === 'halftime'
+            ? 'DEVRE'
+            : 'SONUÇ!';
   setHudText('phase-text', phaseLabel);
-  setHudText('phase-time', snap.phase === 'match_end' ? 'GG!' : snap.phaseTimer.toFixed(1));
+  setHudText('phase-time', snap.phase === 'match_end' ? "90'" : snap.phaseTimer.toFixed(1));
   const pct = snap.phaseDuration > 0 ? Math.max(0, Math.min(100, (snap.phaseTimer / snap.phaseDuration) * 100)) : 0;
   const pctStr = `${pct.toFixed(1)}%`;
   if (hudCache.barPct !== pctStr) {
@@ -865,7 +960,7 @@ function updateHud(snap) {
     $('phase-bar-fill').style.width = pctStr;
   }
 
-  if (snap.phase !== 'goal') {
+  if (snap.phase !== 'goal' && snap.phase !== 'halftime' && Date.now() >= state.autBannerUntil) {
     $('goal-splash').classList.add('hidden');
   }
 
@@ -924,21 +1019,31 @@ function updateHud(snap) {
     btnO.innerHTML = me.ready ? 'HAZIR ✓' : 'HAZIR! <kbd>Space</kbd>';
   }
 
-  // Victory overlay & persistent match/win stat increment
+  // Victory overlay & persistent match/win stat increment (ONLY at normal 90' full-time!)
   if (snap.phase === 'match_end' && !state.lastShownEnd) {
     state.lastShownEnd = true;
-    const winTeam = snap.winnerTeam || 'blue';
-    const winLabel = winTeam === 'red' ? 'KIRMIZI' : 'MAVİ';
-    $('end-title').textContent = `${winLabel} KAZANDI!`;
-    $('end-title').style.color = winTeam === 'red' ? '#ff3b5c' : '#2589ff';
+    const winTeam = snap.winnerTeam || 'draw';
+    if (winTeam === 'draw') {
+      $('end-title').textContent = 'BERABERE!';
+      $('end-title').style.color = '#5b7290';
+    } else {
+      const winLabel = winTeam === 'red' ? 'KIRMIZI' : 'MAVİ';
+      $('end-title').textContent = `${winLabel} KAZANDI!`;
+      $('end-title').style.color = winTeam === 'red' ? '#ff3b5c' : '#2589ff';
+    }
     $('end-score').textContent = `${snap.score.blue} — ${snap.score.red}`;
-    $('btn-end-rematch').textContent =
-      state.mode === 'online'
-        ? net.isHost
-          ? 'Rematch'
-          : 'Host bekleniyor…'
-        : 'Tekrar Oyna';
-    $('btn-end-rematch').disabled = state.mode === 'online' && !net.isHost;
+    const isOnline = state.mode === 'online';
+    $('btn-end-rematch').textContent = isOnline
+      ? net.isHost
+        ? 'Rematch'
+        : 'Host bekleniyor…'
+      : 'Rematch';
+    $('btn-end-rematch').disabled = isOnline && !net.isHost;
+    const lobbyBtn = $('btn-end-lobby');
+    if (lobbyBtn) {
+      lobbyBtn.classList.toggle('hidden', !isOnline);
+      lobbyBtn.disabled = isOnline && !net.isHost;
+    }
     $('end-screen').classList.remove('hidden');
 
     if (!state.matchStatRecorded && !state.auth.isGuest && state.auth.user?.uid && me) {
@@ -947,7 +1052,7 @@ function updateHud(snap) {
       const toCommit = {
         goals: state.pendingMatchStats.goals,
         assists: state.pendingMatchStats.assists,
-        won: me.team === winTeam,
+        won: winTeam !== 'draw' && me.team === winTeam,
       };
       // Reset immediately so duplicate writes are impossible
       state.pendingMatchStats = { goals: 0, assists: 0 };
@@ -1175,6 +1280,12 @@ $('btn-end-rematch').addEventListener('click', () => {
     openTrainingKitPicker();
   }
 });
+$('btn-end-lobby')?.addEventListener('click', () => {
+  audio.playButton();
+  if (state.mode === 'online' && net.isHost) {
+    net.returnToLobby();
+  }
+});
 $('btn-end-menu').addEventListener('click', () => {
   audio.playButton();
   if (state.mode === 'online') net.leaveRoom();
@@ -1192,10 +1303,12 @@ function startTrainingMatch() {
   state.matchCompletedNormally = false;
   state.matchStatRecorded = false;
   state.lastGoalEventKey = '';
+  state.autBannerUntil = 0;
   const myKit = sanitizeKitId(state.kitVoteSelected, DEFAULT_TEAM_KITS[state.trainTeam]);
   const oppKit = pickContrastingKit(myKit);
   state.teamKits = state.trainTeam === 'red' ? { blue: oppKit, red: myKit } : { blue: myKit, red: oppKit };
   applyTeamKitTheme(state.teamKits);
+  renderer.clearPlayerMeshes();
 
   state.sim = new MatchSimulation({
     teamSize: state.selectedSize,
@@ -1314,10 +1427,12 @@ function applyTeamKitTheme(teamKits) {
   if (bKit) {
     rootEl.style.setProperty('--team-blue-kit', bKit.badgeBg);
     rootEl.style.setProperty('--team-blue-kit-ink', bKit.badgeText);
+    rootEl.style.setProperty('--team-blue-kit-border', bKit.secondary || '#fff');
   }
   if (rKit) {
     rootEl.style.setProperty('--team-red-kit', rKit.badgeBg);
     rootEl.style.setProperty('--team-red-kit-ink', rKit.badgeText);
+    rootEl.style.setProperty('--team-red-kit-border', rKit.secondary || '#fff');
   }
 }
 
@@ -1325,8 +1440,10 @@ function resetTeamKitTheme() {
   const rootEl = document.documentElement;
   rootEl.style.removeProperty('--team-blue-kit');
   rootEl.style.removeProperty('--team-blue-kit-ink');
+  rootEl.style.removeProperty('--team-blue-kit-border');
   rootEl.style.removeProperty('--team-red-kit');
   rootEl.style.removeProperty('--team-red-kit-ink');
+  rootEl.style.removeProperty('--team-red-kit-border');
 }
 
 function syncAccountUI() {
@@ -1753,6 +1870,13 @@ function renderKitVoteCards() {
     card.type = 'button';
     card.className = `kit-card${state.kitVoteSelected === kitId ? ' active' : ''}`;
     const vCount = counts ? counts[kitId] || 0 : 0;
+    const voterNames =
+      state.kitVoteMode === 'online'
+        ? Object.values(state.kitVoteMap || {})
+            .filter((v) => v && v.team === team && v.kitId === kitId)
+            .map((v) => v.name)
+            .filter(Boolean)
+        : [];
 
     card.innerHTML = `
       <div class="kit-card-visual">
@@ -1764,6 +1888,7 @@ function renderKitVoteCards() {
         ${state.kitVoteMode === 'online' ? `<span class="kit-vote-badge">${vCount} oy</span>` : ''}
       </div>
       <div class="kit-card-name">${kit.name}</div>
+      ${state.kitVoteMode === 'online' ? `<div class="kit-voters-line">${voterNames.join(', ')}</div>` : ''}
     `;
     const cv = card.querySelector('canvas');
     drawKitThumbnail(cv, kitId);
@@ -1812,11 +1937,12 @@ function openTrainingKitPicker() {
   showScreen('kit-vote');
 }
 
-function openOnlineKitVoting(durationSec, counts, myTeam) {
+function openOnlineKitVoting(durationSec, counts, myTeam, votes = {}) {
   stopKitVoteDisplayTimer();
   state.kitVoteMode = 'online';
   state.kitVoteMyTeam = myTeam === 'red' ? 'red' : 'blue';
   state.kitVoteCounts = counts || null;
+  state.kitVoteMap = votes || {};
   state.kitVoteSelected = sanitizeKitId(state.kitVoteSelected, DEFAULT_TEAM_KITS[state.kitVoteMyTeam]);
   state.kitVoteEndAt = Date.now() + durationSec * 1000;
   $('kit-vote-sub').textContent = 'Kendi takımın için oy ver! Çakışmalar otomatik çözülür.';
