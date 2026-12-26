@@ -23,8 +23,8 @@ import {
   getDocs,
   writeBatch,
 } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
-import { validateUsername } from './profanity-filter.js';
-import { DEFAULT_APPEARANCE, sanitizeAppearance } from './src/kits.js';
+import { validateUsername } from './profanity-filter.js?v=20261226_fix1';
+import { DEFAULT_APPEARANCE, sanitizeAppearance } from './src/kits.js?v=20261226_fix1';
 
 const firebaseConfig = {
   apiKey: "AIzaSyCqb0qtyTY8EctREa4BSlB21nIYhT7fblE",
@@ -57,14 +57,28 @@ function setStoredGuestAppearance(app) {
   } catch {}
 }
 
-const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
-export const db = getFirestore(app);
+let app = null;
+export let auth = null;
+export let db = null;
+try {
+  app = initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  db = getFirestore(app);
+} catch (err) {
+  console.error('[Auth] Firebase initialization failed:', err);
+}
 
 // Keep users signed in across tab closes, browser restarts, and device reboots
 // until they explicitly click "Çıkış Yap".
-const persistenceReady = setPersistence(auth, browserLocalPersistence).catch((err) => {
-  console.warn('[Auth] Local persistence warning:', err?.code || err?.message);
+const persistenceReady = Promise.resolve().then(() => {
+  if (!auth) return;
+  try {
+    return setPersistence(auth, browserLocalPersistence).catch((err) => {
+      console.warn('[Auth] Local persistence warning:', err?.code || err?.message);
+    });
+  } catch (err) {
+    console.warn('[Auth] Local persistence sync warning:', err?.code || err?.message);
+  }
 });
 
 const googleProvider = new GoogleAuthProvider();
@@ -82,7 +96,11 @@ let lastState = {
 function emitState(next) {
   lastState = next;
   if (typeof activeSubscriber === 'function') {
-    activeSubscriber(next);
+    try {
+      activeSubscriber(next);
+    } catch (err) {
+      console.error('[Auth] Subscriber callback error:', err);
+    }
   }
 }
 
@@ -170,87 +188,179 @@ let authListenerAttached = false;
 
 export function subscribeAuthState(onChange) {
   activeSubscriber = onChange;
-  onChange(lastState);
+  try {
+    onChange(lastState);
+  } catch (err) {
+    console.error('[Auth] Initial subscriber error:', err);
+  }
 
   if (authListenerAttached) return;
   authListenerAttached = true;
 
-  onAuthStateChanged(auth, async (user) => {
-    if (!user) {
-      if (hasLocalGuestFlag()) {
-        emitState({
-          status: 'guest',
-          user: null,
-          profile: null,
-          isGuest: true,
-          displayName: getOrCreateGuestName(),
-        });
-      } else {
-        emitState({
-          status: 'unauthenticated',
-          user: null,
-          profile: null,
-          isGuest: false,
-          displayName: null,
-        });
-      }
-      return;
-    }
+  if (!auth) {
+    emitState(
+      hasLocalGuestFlag()
+        ? { status: 'guest', user: null, profile: null, isGuest: true, displayName: getOrCreateGuestName() }
+        : { status: 'unauthenticated', user: null, profile: null, isGuest: false, displayName: null }
+    );
+    return;
+  }
 
-    if (user.isAnonymous) {
-      setLocalGuestFlag(false);
-      emitState({
-        status: 'guest',
-        user,
-        profile: null,
-        isGuest: true,
-        displayName: getOrCreateGuestName(),
-      });
-      return;
-    }
+  let resolved = false;
+  const safetyTimer = setTimeout(() => {
+    if (resolved) return;
+    resolved = true;
+    console.warn('[Auth] Session check timed out after 5s; falling back to login/guest.');
+    emitState(
+      hasLocalGuestFlag()
+        ? { status: 'guest', user: null, profile: null, isGuest: true, displayName: getOrCreateGuestName() }
+        : { status: 'unauthenticated', user: null, profile: null, isGuest: false, displayName: null }
+    );
+  }, 5000);
 
-    // Authenticated non-anonymous Google user: check Firestore profile
-    setLocalGuestFlag(false);
-    try {
-      const userRef = doc(db, 'users', user.uid);
-      const snap = await getDoc(userRef);
-      if (snap.exists()) {
-        const profile = snap.data();
-        // Update lastLoginAt non-blockingly
-        updateDoc(userRef, { lastLoginAt: serverTimestamp() }).catch(() => {});
-        emitState({
-          status: 'authenticated',
-          user,
-          profile,
-          isGuest: false,
-          displayName: profile.username || user.displayName || 'Oyuncu',
-        });
-      } else {
-        emitState({
-          status: 'needs_username',
-          user,
-          profile: null,
-          isGuest: false,
-          displayName: null,
-        });
+  try {
+    onAuthStateChanged(
+      auth,
+      async (user) => {
+        let emitted = false;
+        const safeEmit = (next) => {
+          emitted = true;
+          resolved = true;
+          clearTimeout(safetyTimer);
+          emitState(next);
+        };
+        try {
+          if (!user) {
+            if (hasLocalGuestFlag()) {
+              safeEmit({
+                status: 'guest',
+                user: null,
+                profile: null,
+                isGuest: true,
+                displayName: getOrCreateGuestName(),
+              });
+            } else {
+              safeEmit({
+                status: 'unauthenticated',
+                user: null,
+                profile: null,
+                isGuest: false,
+                displayName: null,
+              });
+            }
+            return;
+          }
+
+          if (user.isAnonymous) {
+            setLocalGuestFlag(false);
+            safeEmit({
+              status: 'guest',
+              user,
+              profile: null,
+              isGuest: true,
+              displayName: getOrCreateGuestName(),
+            });
+            return;
+          }
+
+          // Authenticated non-anonymous Google user: check Firestore profile
+          setLocalGuestFlag(false);
+          if (!db) {
+            safeEmit({
+              status: 'needs_username',
+              user,
+              profile: null,
+              isGuest: false,
+              displayName: null,
+              error: 'Profil veritabanına ulaşılamadı. Lütfen tekrar deneyin.',
+            });
+            return;
+          }
+
+          try {
+            const userRef = doc(db, 'users', user.uid);
+            const snap = await getDoc(userRef);
+            if (snap.exists()) {
+              const profile = snap.data();
+              // Update lastLoginAt non-blockingly
+              updateDoc(userRef, { lastLoginAt: serverTimestamp() }).catch(() => {});
+              safeEmit({
+                status: 'authenticated',
+                user,
+                profile,
+                isGuest: false,
+                displayName: profile.username || user.displayName || 'Oyuncu',
+              });
+            } else {
+              safeEmit({
+                status: 'needs_username',
+                user,
+                profile: null,
+                isGuest: false,
+                displayName: null,
+              });
+            }
+          } catch (err) {
+            console.error('[Auth] Profile read failed:', err);
+            safeEmit({
+              status: 'needs_username',
+              user,
+              profile: null,
+              isGuest: false,
+              displayName: null,
+              error: 'Profil bilgileri alınamadı. Lütfen kullanıcı adınızı belirleyin.',
+            });
+          }
+        } catch (err) {
+          console.error('[Auth] onAuthStateChanged error:', err);
+          if (!emitted) {
+            safeEmit(
+              hasLocalGuestFlag()
+                ? { status: 'guest', user: null, profile: null, isGuest: true, displayName: getOrCreateGuestName() }
+                : { status: 'unauthenticated', user: null, profile: null, isGuest: false, displayName: null }
+            );
+          }
+        } finally {
+          resolved = true;
+          clearTimeout(safetyTimer);
+          if (!emitted) {
+            emitState(
+              hasLocalGuestFlag()
+                ? { status: 'guest', user: null, profile: null, isGuest: true, displayName: getOrCreateGuestName() }
+                : { status: 'unauthenticated', user: null, profile: null, isGuest: false, displayName: null }
+            );
+          }
+        }
+      },
+      (err) => {
+        console.error('[Auth] onAuthStateChanged error callback:', err);
+        resolved = true;
+        clearTimeout(safetyTimer);
+        emitState(
+          hasLocalGuestFlag()
+            ? { status: 'guest', user: null, profile: null, isGuest: true, displayName: getOrCreateGuestName() }
+            : { status: 'unauthenticated', user: null, profile: null, isGuest: false, displayName: null }
+        );
       }
-    } catch (err) {
-      console.error('[Auth] Profile read failed:', err);
-      emitState({
-        status: 'needs_username',
-        user,
-        profile: null,
-        isGuest: false,
-        displayName: null,
-        error: 'Profil bilgileri alınamadı. Lütfen kullanıcı adınızı belirleyin.',
-      });
-    }
-  });
+    );
+  } catch (err) {
+    console.error('[Auth] Failed to attach auth listener:', err);
+    resolved = true;
+    clearTimeout(safetyTimer);
+    emitState(
+      hasLocalGuestFlag()
+        ? { status: 'guest', user: null, profile: null, isGuest: true, displayName: getOrCreateGuestName() }
+        : { status: 'unauthenticated', user: null, profile: null, isGuest: false, displayName: null }
+    );
+  }
 }
 
 export async function signInWithGoogle() {
   await persistenceReady;
 
+  if (!auth) {
+    return { ok: false, error: IN_APP_HELPER_MSG };
+  }
   if (isInAppBrowser()) {
     return { ok: false, error: IN_APP_HELPER_MSG };
   }
@@ -281,6 +391,18 @@ export async function signInWithGoogle() {
 
 export async function signInAsGuest() {
   await persistenceReady;
+  if (!auth) {
+    setLocalGuestFlag(true);
+    const guestName = getOrCreateGuestName();
+    emitState({
+      status: 'guest',
+      user: null,
+      profile: null,
+      isGuest: true,
+      displayName: guestName,
+    });
+    return { ok: true, user: null, displayName: guestName, fallback: true };
+  }
   try {
     const result = await signInAnonymously(auth);
     setLocalGuestFlag(false);
@@ -308,8 +430,8 @@ export async function claimUsername(rawUsername) {
     return { ok: false, error: check.error };
   }
 
-  const user = auth.currentUser;
-  if (!user || user.isAnonymous) {
+  const user = auth?.currentUser;
+  if (!user || user.isAnonymous || !db) {
     return { ok: false, error: 'Kullanıcı adı kaydetmek için Google ile giriş yapmalısınız.' };
   }
 
@@ -370,8 +492,8 @@ export async function claimUsername(rawUsername) {
 
 export async function saveUserAppearance(rawAppearance) {
   const appearance = sanitizeAppearance(rawAppearance);
-  const user = auth.currentUser;
-  if (!user || user.isAnonymous) {
+  const user = auth?.currentUser;
+  if (!user || user.isAnonymous || !db) {
     setStoredGuestAppearance(appearance);
     emitState({
       ...lastState,
@@ -402,8 +524,8 @@ export async function saveUserAppearance(rawAppearance) {
 }
 
 export async function commitCompletedMatchStats(uid, { goals = 0, assists = 0, won = false, tournamentWon = false } = {}) {
-  const user = auth.currentUser;
-  if (!user || user.isAnonymous || (uid && uid !== user.uid)) return { ok: false, skipped: true };
+  const user = auth?.currentUser;
+  if (!user || user.isAnonymous || !db || (uid && uid !== user.uid)) return { ok: false, skipped: true };
   const safeGoals = Math.max(0, Math.round(Number(goals) || 0));
   const safeAssists = Math.max(0, Math.round(Number(assists) || 0));
 
@@ -439,6 +561,9 @@ export async function commitCompletedMatchStats(uid, { goals = 0, assists = 0, w
 }
 
 export async function fetchLeaderboard(category = 'goals', mode = 'total') {
+  if (!db) {
+    return { ok: false, error: 'Sıralama şu an yüklenemiyor. Lütfen daha sonra tekrar deneyin.', rows: [] };
+  }
   const isAssists = category === 'assists';
   const isPerMatch = mode === 'per_match';
   try {
@@ -502,9 +627,9 @@ export async function fetchLeaderboard(category = 'goals', mode = 'total') {
 }
 
 export async function resetAllLeaderboardStats() {
-  const user = auth.currentUser;
+  const user = auth?.currentUser;
   const unameLower = String(lastState.profile?.usernameLower || '').toLowerCase();
-  if (!user || user.isAnonymous || unameLower !== 'hamzairgin') {
+  if (!user || user.isAnonymous || !db || unameLower !== 'hamzairgin') {
     return { ok: false, code: 'forbidden', error: 'Yetkisiz işlem.' };
   }
 
@@ -553,8 +678,8 @@ export async function resetAllLeaderboardStats() {
 }
 
 export async function refreshUserProfile() {
-  const user = auth.currentUser;
-  if (!user || user.isAnonymous) return null;
+  const user = auth?.currentUser;
+  if (!user || user.isAnonymous || !db) return null;
   try {
     const snap = await getDoc(doc(db, 'users', user.uid));
     if (snap.exists()) {
@@ -573,7 +698,7 @@ export async function refreshUserProfile() {
 export async function signOutUser() {
   setLocalGuestFlag(false);
   try {
-    if (auth.currentUser) {
+    if (auth?.currentUser) {
       await signOut(auth);
     } else {
       emitState({

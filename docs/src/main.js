@@ -1,7 +1,7 @@
 // Main application controller wiring menus, Training Mode, Dual-Channel PeerJS 60 FPS Multiplayer,
 // interactive Ball Strike Point widget, Graphics toggle (High/Low), and FPS & Ping telemetry.
-import * as THREE from '../vendor/three.module.js';
-import { ARENAS, DEFAULT_ARENA, PHYSICS, PITCH_CONFIGS, canUseFirstTimeShot, sanitizeArenaId } from './constants.js';
+import * as THREE from '../vendor/three.module.js?v=20261226_fix1';
+import { ARENAS, DEFAULT_ARENA, PHYSICS, PITCH_CONFIGS, canUseFirstTimeShot, sanitizeArenaId } from './constants.js?v=20261226_fix1';
 import {
   BOOT_COLORS,
   DEFAULT_APPEARANCE,
@@ -17,14 +17,14 @@ import {
   pickContrastingKit,
   sanitizeAppearance,
   sanitizeKitId,
-} from './kits.js';
-import { MatchSimulation } from './simulation.js';
-import { GameRenderer } from './renderer.js';
-import { InputController } from './input.js';
-import { ArcadeAudio } from './audio.js';
-import { PeerMultiplayer } from './network.js';
-import { buildPlanFromAim } from './math.js';
-import { getLang, setLang, t, applyDomTranslations } from './i18n.js';
+} from './kits.js?v=20261226_fix1';
+import { MatchSimulation } from './simulation.js?v=20261226_fix1';
+import { GameRenderer } from './renderer.js?v=20261226_fix1';
+import { InputController } from './input.js?v=20261226_fix1';
+import { ArcadeAudio } from './audio.js?v=20261226_fix1';
+import { PeerMultiplayer } from './network.js?v=20261226_fix1';
+import { buildPlanFromAim } from './math.js?v=20261226_fix1';
+import { getLang, setLang, t, applyDomTranslations } from './i18n.js?v=20261226_fix1';
 import {
   ROUND_KEYS,
   createTournament,
@@ -32,7 +32,7 @@ import {
   getPlayerCurrentMatch,
   getTeamById,
   recordPlayerMatchAndAdvance,
-} from './tournament.js';
+} from './tournament.js?v=20261226_fix1';
 import {
   subscribeAuthState,
   signInWithGoogle,
@@ -47,8 +47,8 @@ import {
   fetchLeaderboard,
   resetAllLeaderboardStats,
   refreshUserProfile,
-} from '../firebase-auth.js';
-import { validateUsername } from '../profanity-filter.js';
+} from '../firebase-auth.js?v=20261226_fix1';
+import { validateUsername } from '../profanity-filter.js?v=20261226_fix1';
 
 const $ = (id) => document.getElementById(id);
 
@@ -107,6 +107,9 @@ const state = {
   tournChampionCelebrated: false,
   bgArenaIndex: 0,
 };
+
+let activeLbTab = 'goals';
+let activeLbMode = 'total';
 
 // Persist Graphics quality preference (High / Low)
 const savedGfx = (() => {
@@ -2084,9 +2087,7 @@ setInterval(() => {
 
 syncSizePills(3);
 syncArenaPills(DEFAULT_ARENA);
-refreshLanguageUI();
-showScreen('auth-loading');
-requestAnimationFrame(loop);
+// Full startup runs in initApp() at the bottom of the module after all top-level bindings are initialized.
 
 // ==================== FIREBASE AUTH, USERNAME SETUP & ACCOUNT UI ====================
 function showLoginError(msg) {
@@ -2680,9 +2681,6 @@ $('btn-kit-start')?.addEventListener('click', () => {
 });
 
 // ==================== GLOBAL SERVER LEADERBOARD ("🏆 Sıralama") ====================
-let activeLbTab = 'goals';
-let activeLbMode = 'total';
-
 function isCreatorUser() {
   return Boolean(
     state.auth.status === 'authenticated' &&
@@ -2851,49 +2849,107 @@ $('btn-lb-reset-yes')?.addEventListener('click', async () => {
   }
 });
 
-if (isInAppBrowser()) {
-  showLoginError(IN_APP_HELPER_MSG);
+function initApp() {
+  // 1. Immediately localize loading text so "Checking session..." / "Oturum kontrol ediliyor..." is accurate
+  try {
+    applyDomTranslations();
+  } catch (err) {
+    console.error('[Init] applyDomTranslations error:', err);
+  }
+
+  // 2. Hard 5-second safety timeout so the loading overlay can NEVER freeze indefinitely
+  let authResolved = false;
+  const authFailsafe = setTimeout(() => {
+    if (!authResolved) {
+      authResolved = true;
+      console.warn('[Init] Auth safety timeout reached (5s); showing Login screen.');
+      try {
+        showScreen('login');
+      } catch (err) {
+        console.error('[Init] Failed to show login screen on timeout:', err);
+      }
+    }
+  }, 5000);
+
+  // 3. Safely run initial UI/render setup
+  try {
+    syncSizePills(3);
+    syncArenaPills(DEFAULT_ARENA);
+    refreshLanguageUI();
+    showScreen('auth-loading');
+    requestAnimationFrame(loop);
+    if (isInAppBrowser()) {
+      showLoginError(IN_APP_HELPER_MSG);
+    }
+  } catch (err) {
+    console.error('[Init] Startup UI setup error:', err);
+  }
+
+  // 4. Attach bulletproof auth state listener
+  try {
+    subscribeAuthState((authState) => {
+      let handled = false;
+      try {
+        state.auth = authState;
+        if (authState.status === 'loading') {
+          showScreen('auth-loading');
+          handled = true;
+          return;
+        }
+
+        authResolved = true;
+        clearTimeout(authFailsafe);
+        syncAccountUI();
+
+        if (authState.status === 'unauthenticated') {
+          if (isInAppBrowser()) showLoginError(IN_APP_HELPER_MSG);
+          showScreen('login');
+          handled = true;
+          return;
+        }
+
+        if (authState.status === 'needs_username') {
+          if (authState.error) showUsernameError(authState.error);
+          showScreen('username');
+          setTimeout(() => usernameInput?.focus(), 60);
+          handled = true;
+          return;
+        }
+
+        // authenticated (Google + profile) OR guest
+        if (tryConsumePendingInvite()) {
+          handled = true;
+          return;
+        }
+
+        if (
+          state.screen === 'auth-loading' ||
+          state.screen === 'login' ||
+          state.screen === 'username'
+        ) {
+          showScreen('menu');
+        }
+        handled = true;
+      } catch (err) {
+        console.error('[Init] Auth state handler error:', err);
+      } finally {
+        if (!handled) {
+          authResolved = true;
+          clearTimeout(authFailsafe);
+          try {
+            showScreen('login');
+          } catch {}
+        }
+      }
+    });
+  } catch (err) {
+    console.error('[Init] subscribeAuthState failed:', err);
+    authResolved = true;
+    clearTimeout(authFailsafe);
+    try {
+      showScreen('login');
+    } catch {}
+  }
 }
 
-let authResolved = false;
-const authFailsafe = setTimeout(() => {
-  if (!authResolved) {
-    showScreen('login');
-  }
-}, 6000);
-
-subscribeAuthState((authState) => {
-  state.auth = authState;
-  if (authState.status === 'loading') {
-    showScreen('auth-loading');
-    return;
-  }
-
-  authResolved = true;
-  clearTimeout(authFailsafe);
-  syncAccountUI();
-
-  if (authState.status === 'unauthenticated') {
-    if (isInAppBrowser()) showLoginError(IN_APP_HELPER_MSG);
-    showScreen('login');
-    return;
-  }
-
-  if (authState.status === 'needs_username') {
-    if (authState.error) showUsernameError(authState.error);
-    showScreen('username');
-    setTimeout(() => usernameInput?.focus(), 60);
-    return;
-  }
-
-  // authenticated (Google + profile) OR guest
-  if (tryConsumePendingInvite()) return;
-
-  if (
-    state.screen === 'auth-loading' ||
-    state.screen === 'login' ||
-    state.screen === 'username'
-  ) {
-    showScreen('menu');
-  }
-});
+initApp();
