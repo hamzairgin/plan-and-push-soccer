@@ -2060,7 +2060,7 @@ html, body {
 }
 .lb-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1fr auto;
   gap: 8px;
 }
 .lb-tab {
@@ -2073,12 +2073,86 @@ html, body {
   border-radius: 12px;
   cursor: pointer;
   box-shadow: 0 3px 0 #cedae6;
+  white-space: nowrap;
 }
 .lb-tab.active {
   background: var(--blue);
   color: #fff;
   border-color: #fff;
   box-shadow: 0 3px 0 var(--blue-dark);
+}
+.lb-mode-btn {
+  background: #eef6f4;
+  border-color: #b7ddd4;
+  color: #0d5c4b;
+  box-shadow: 0 3px 0 #9fc8be;
+  padding: 8px 12px;
+}
+.lb-mode-btn.is-per-match {
+  background: #0ca678;
+  color: #fff;
+  border-color: #fff;
+  box-shadow: 0 3px 0 #087f5b;
+}
+.lb-admin-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1.5px dashed #d7e3ef;
+}
+.lb-reset-btn {
+  border: 2px solid #c92a2a;
+  background: #fff5f5;
+  color: #c92a2a;
+  font-size: 11.5px;
+  font-weight: 900;
+  padding: 5px 11px;
+  border-radius: 10px;
+  cursor: pointer;
+  box-shadow: 0 2px 0 rgba(201, 42, 42, 0.25);
+}
+.lb-reset-btn:hover {
+  background: #ffe3e3;
+}
+.lb-reset-confirm {
+  width: 100%;
+  background: #fff5f5;
+  border: 2px solid #ffa8a8;
+  border-radius: 12px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lb-reset-confirm-text {
+  font-size: 12px;
+  font-weight: 800;
+  color: #8c1d18;
+  line-height: 1.35;
+}
+.lb-reset-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.lb-confirm-btn {
+  font-size: 12px;
+  padding: 6px 12px;
+}
+.lb-reset-yes-btn {
+  border: 2px solid #fff;
+  background: #e03131;
+  color: #fff;
+  font-weight: 900;
+  border-radius: 10px;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #a61e1e;
+}
+.lb-reset-yes-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
 }
 .lb-status {
   text-align: center;
@@ -2146,10 +2220,19 @@ html, body {
 }
 @media (max-height: 520px) {
   .lb-modal-card { padding: 10px 14px; gap: 7px; max-height: 94dvh; }
-  .lb-tab { font-size: 11.5px; padding: 6px 8px; }
-  .lb-list { max-height: 225px; gap: 4px; }
+  .lb-tabs { gap: 6px; }
+  .lb-tab { font-size: 11px; padding: 6px 8px; }
+  .lb-mode-btn { padding: 6px 9px; }
+  .lb-list { max-height: 205px; gap: 4px; }
   .lb-row { padding: 5px 9px; font-size: 11.5px; }
   .lb-metrics { font-size: 10.5px; gap: 5px; }
+  .lb-reset-btn { font-size: 10.5px; padding: 4px 9px; }
+  .lb-reset-confirm { padding: 7px 9px; gap: 6px; }
+  .lb-reset-confirm-text { font-size: 11px; }
+}
+@media (max-width: 480px) {
+  .lb-tabs { grid-template-columns: 1fr 1fr; }
+  .lb-mode-btn { grid-column: 1 / -1; }
 }
 
 /* ========== BACKGROUND ARENA AUTO-CYCLE FADE ========== */
@@ -2241,8 +2324,29 @@ html, body {
   gap: 10px;
 }
 .lang-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   font-size: 15px;
   padding: 11px 14px;
+}
+.lang-code {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 21px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.12);
+  font-size: 11px;
+  font-weight: 950;
+  letter-spacing: 0.04em;
+}
+.lang-btn.active .lang-code {
+  background: rgba(255, 255, 255, 0.28);
+  color: #fff;
 }
 .volume-row {
   display: flex;

@@ -20,10 +20,8 @@ import {
   serverTimestamp,
   increment,
   collection,
-  query,
-  orderBy,
-  limit,
   getDocs,
+  writeBatch,
 } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
 import { validateUsername } from './profanity-filter.js';
 import { DEFAULT_APPEARANCE, sanitizeAppearance } from './src/kits.js';
@@ -440,31 +438,52 @@ export async function commitCompletedMatchStats(uid, { goals = 0, assists = 0, w
   }
 }
 
-export async function fetchLeaderboard(category = 'goals') {
+export async function fetchLeaderboard(category = 'goals', mode = 'total') {
   const isAssists = category === 'assists';
-  const orderField = isAssists ? 'stats.assists' : 'stats.goals';
+  const isPerMatch = mode === 'per_match';
   try {
-    // Single-field orderBy avoids manual Firestore composite indexes
-    const q = query(collection(db, 'users'), orderBy(orderField, 'desc'), limit(25));
-    const snap = await getDocs(q);
+    // Broadly load user profiles so per-match averages aren't skewed by a narrow top-25 total-goals cap
+    const snap = await getDocs(collection(db, 'users'));
     const rows = [];
     snap.forEach((d) => {
       const data = d.data() || {};
       const uname = typeof data.username === 'string' ? data.username.trim() : '';
       if (!uname || data.authProvider === 'anonymous') return;
       const st = data.stats || {};
+      const goals = Number(st.goals) || 0;
+      const assists = Number(st.assists) || 0;
+      const matches = Number(st.matches ?? st.matchesPlayed) || 0;
+      const wins = Number(st.wins) || 0;
+      const tournamentsWon = Number(st.tournamentsWon) || 0;
+      if (isPerMatch && matches < 1) return;
+      const goalsPerMatch = matches > 0 ? goals / matches : 0;
+      const assistsPerMatch = matches > 0 ? assists / matches : 0;
       rows.push({
         uid: data.uid || d.id,
         username: uname,
-        goals: Number(st.goals) || 0,
-        assists: Number(st.assists) || 0,
-        matches: Number(st.matches ?? st.matchesPlayed) || 0,
-        wins: Number(st.wins) || 0,
-        tournamentsWon: Number(st.tournamentsWon) || 0,
+        goals,
+        assists,
+        matches,
+        wins,
+        tournamentsWon,
+        goalsPerMatch,
+        assistsPerMatch,
       });
     });
 
     rows.sort((a, b) => {
+      if (isPerMatch) {
+        const av = isAssists ? a.assistsPerMatch : a.goalsPerMatch;
+        const bv = isAssists ? b.assistsPerMatch : b.goalsPerMatch;
+        if (Math.abs(bv - av) > 1e-9) return bv - av;
+        const aRaw = isAssists ? a.assists : a.goals;
+        const bRaw = isAssists ? b.assists : b.goals;
+        if (bRaw !== aRaw) return bRaw - aRaw;
+        const aSec = isAssists ? a.goals : a.assists;
+        const bSec = isAssists ? b.goals : b.assists;
+        if (bSec !== aSec) return bSec - aSec;
+        return b.wins - a.wins;
+      }
       if (isAssists) {
         if (b.assists !== a.assists) return b.assists - a.assists;
         if (b.goals !== a.goals) return b.goals - a.goals;
@@ -475,10 +494,61 @@ export async function fetchLeaderboard(category = 'goals') {
       return b.wins - a.wins;
     });
 
-    return { ok: true, rows: rows.slice(0, 20) };
+    return { ok: true, rows: rows.slice(0, 20), mode: isPerMatch ? 'per_match' : 'total' };
   } catch (err) {
     console.warn('[Leaderboard] fetch error:', err?.code || err?.message);
     return { ok: false, error: 'Sıralama şu an yüklenemiyor. Lütfen daha sonra tekrar deneyin.', rows: [] };
+  }
+}
+
+export async function resetAllLeaderboardStats() {
+  const user = auth.currentUser;
+  const unameLower = String(lastState.profile?.usernameLower || '').toLowerCase();
+  if (!user || user.isAnonymous || unameLower !== 'hamzairgin') {
+    return { ok: false, code: 'forbidden', error: 'Yetkisiz işlem.' };
+  }
+
+  try {
+    const snap = await getDocs(collection(db, 'users'));
+    const docs = snap.docs;
+    const zeroStats = {
+      goals: 0,
+      assists: 0,
+      matches: 0,
+      matchesPlayed: 0,
+      wins: 0,
+      losses: 0,
+      saves: 0,
+      tournamentsWon: 0,
+    };
+
+    // Safely chunk writes in batches of up to 400 documents (Firestore limit is 500)
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < docs.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      const chunk = docs.slice(i, i + CHUNK_SIZE);
+      for (const d of chunk) {
+        batch.update(d.ref, {
+          stats: zeroStats,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    if (lastState.profile) {
+      emitState({
+        ...lastState,
+        profile: {
+          ...lastState.profile,
+          stats: { ...zeroStats },
+        },
+      });
+    }
+    return { ok: true, count: docs.length };
+  } catch (err) {
+    console.warn('[Leaderboard] reset error:', err?.code || err?.message);
+    return { ok: false, code: err?.code || 'unknown', error: err?.message };
   }
 }
 

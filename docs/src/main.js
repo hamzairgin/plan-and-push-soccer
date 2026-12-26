@@ -45,6 +45,7 @@ import {
   saveUserAppearance,
   commitCompletedMatchStats,
   fetchLeaderboard,
+  resetAllLeaderboardStats,
   refreshUserProfile,
 } from '../firebase-auth.js';
 import { validateUsername } from '../profanity-filter.js';
@@ -547,15 +548,11 @@ const input = new InputController(canvas, renderer, {
     const snap = getActiveSnapshot();
     if (!snap || state.screen !== 'match') return { active: false };
     const localPlayer = snap.players.find((p) => p.id === state.localPlayerId) || null;
-    const teammates = localPlayer
-      ? snap.players.filter((p) => p.team === localPlayer.team && p.id !== localPlayer.id && p.role === 'outfield')
-      : [];
     return {
       active: true,
       phase: snap.phase,
       pitch: snap.pitch,
       localPlayer,
-      teammates,
       isCarrier: Boolean(localPlayer && snap.ball.ownerId === localPlayer.id),
       canFirstTimeShot: canUseFirstTimeShot(localPlayer, snap),
     };
@@ -1651,11 +1648,13 @@ function refreshLanguageUI() {
   updateAudioControlsUI();
   updateStrikeWidgetUI(input.hitX || 0, input.hitY || 0);
   updateArenaRuleNotices();
+  updateLeaderboardModeButton();
   syncAccountUI();
   if (state.lobby) renderLobby();
   if (state.tournament) renderTournamentBracket();
   if (!$('character-modal')?.classList.contains('hidden')) renderCharControls();
   if (!$('kit-vote-screen')?.classList.contains('hidden')) renderKitVoteCards();
+  if (!$('leaderboard-modal')?.classList.contains('hidden')) loadLeaderboardTab(activeLbTab, activeLbMode);
 }
 
 function openSettingsModal() {
@@ -2188,6 +2187,8 @@ function syncAccountUI() {
   if (lUpgrade) lUpgrade.classList.toggle('hidden', !isGuest);
   if (lGuestNote) lGuestNote.classList.toggle('hidden', !isGuest);
 
+  syncLeaderboardAdminUI();
+
   // Keep verified Google username locked & authoritative in room forms
   const pInput = $('player-name-input');
   const lInput = $('lobby-name-input');
@@ -2680,46 +2681,99 @@ $('btn-kit-start')?.addEventListener('click', () => {
 
 // ==================== GLOBAL SERVER LEADERBOARD ("🏆 Sıralama") ====================
 let activeLbTab = 'goals';
+let activeLbMode = 'total';
 
-function renderLeaderboardRows(rows, category) {
+function isCreatorUser() {
+  return Boolean(
+    state.auth.status === 'authenticated' &&
+    !state.auth.isGuest &&
+    state.auth.user &&
+    !state.auth.user.isAnonymous &&
+    String(state.auth.profile?.usernameLower || '').toLowerCase() === 'hamzairgin'
+  );
+}
+
+function syncLeaderboardAdminUI() {
+  const allowed = isCreatorUser();
+  $('lb-admin-bar')?.classList.toggle('hidden', !allowed);
+  if (!allowed) {
+    $('lb-reset-confirm')?.classList.add('hidden');
+  }
+}
+
+function updateLeaderboardModeButton() {
+  const btn = $('btn-lb-mode');
+  if (!btn) return;
+  const isPerMatch = activeLbMode === 'per_match';
+  btn.textContent = isPerMatch ? t('lb_mode_per_match') : t('lb_mode_total');
+  btn.dataset.mode = activeLbMode;
+  btn.classList.toggle('is-per-match', isPerMatch);
+}
+
+function renderLeaderboardRows(rows, category, mode = 'total') {
   const listEl = $('lb-list');
   const statusEl = $('lb-status');
   if (!listEl || !statusEl) return;
   listEl.innerHTML = '';
 
+  const isPerMatch = mode === 'per_match';
   if (!rows || rows.length === 0) {
-    statusEl.textContent = t('lb_empty');
+    statusEl.textContent = isPerMatch ? t('lb_empty_per_match') : t('lb_empty');
     statusEl.classList.remove('hidden');
     return;
   }
   statusEl.classList.add('hidden');
 
   const myUid = !state.auth.isGuest ? state.auth.user?.uid : null;
+  const gAbbr = t('lb_abbr_g');
+  const aAbbr = t('lb_abbr_a');
+  const mAbbr = t('lb_abbr_m');
+  const wAbbr = t('lb_abbr_w');
+
   rows.forEach((row, idx) => {
     const rank = idx + 1;
     const rankBadge = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `#${rank}`;
     const isMe = Boolean(myUid && row.uid === myUid);
     const el = document.createElement('div');
     el.className = `lb-row${isMe ? ' is-me-row' : ''}`;
-    const mainVal = category === 'assists' ? `🎯 ${row.assists}` : `⚽ ${row.goals}`;
-    const secVal = category === 'assists' ? `⚽ ${row.goals}` : `🎯 ${row.assists}`;
+
+    let mainVal;
+    let subHtml;
+    if (isPerMatch) {
+      if (category === 'assists') {
+        const avg = (Number(row.assistsPerMatch) || 0).toFixed(2);
+        mainVal = `🎯 ${avg}`;
+        subHtml = `<span class="lb-stat-sub">${row.assists}${aAbbr} / ${row.matches}${mAbbr}</span>`;
+      } else {
+        const avg = (Number(row.goalsPerMatch) || 0).toFixed(2);
+        mainVal = `⚽ ${avg}`;
+        subHtml = `<span class="lb-stat-sub">${row.goals}${gAbbr} / ${row.matches}${mAbbr}</span>`;
+      }
+    } else {
+      mainVal = category === 'assists' ? `🎯 ${row.assists}` : `⚽ ${row.goals}`;
+      const secVal = category === 'assists' ? `⚽ ${row.goals}` : `🎯 ${row.assists}`;
+      subHtml = `<span class="lb-stat-sub">${secVal}</span><span class="lb-stat-sub">${row.matches}${mAbbr}/${row.wins}${wAbbr}</span>`;
+    }
+
     el.innerHTML = `
       <div class="lb-rank">${rankBadge}</div>
       <div class="lb-name">${row.username}${isMe ? t('lb_you_suffix') : ''}</div>
       <div class="lb-metrics">
         <span class="lb-stat-main">${mainVal}</span>
-        <span class="lb-stat-sub">${secVal}</span>
-        <span class="lb-stat-sub">${row.matches}M/${row.wins}G</span>
+        ${subHtml}
       </div>
     `;
     listEl.appendChild(el);
   });
 }
 
-async function loadLeaderboardTab(category) {
+async function loadLeaderboardTab(category, mode = activeLbMode) {
   activeLbTab = category === 'assists' ? 'assists' : 'goals';
+  activeLbMode = mode === 'per_match' ? 'per_match' : 'total';
   $('tab-lb-goals')?.classList.toggle('active', activeLbTab === 'goals');
   $('tab-lb-assists')?.classList.toggle('active', activeLbTab === 'assists');
+  updateLeaderboardModeButton();
+  syncLeaderboardAdminUI();
   const statusEl = $('lb-status');
   const listEl = $('lb-list');
   if (listEl) listEl.innerHTML = '';
@@ -2727,7 +2781,7 @@ async function loadLeaderboardTab(category) {
     statusEl.textContent = t('lb_loading');
     statusEl.classList.remove('hidden');
   }
-  const res = await fetchLeaderboard(activeLbTab);
+  const res = await fetchLeaderboard(activeLbTab, activeLbMode);
   if (!res.ok) {
     if (statusEl) {
       statusEl.textContent = res.error;
@@ -2735,25 +2789,67 @@ async function loadLeaderboardTab(category) {
     }
     return;
   }
-  renderLeaderboardRows(res.rows, activeLbTab);
+  renderLeaderboardRows(res.rows, activeLbTab, activeLbMode);
 }
 
 function openLeaderboardModal() {
   audio.playButton();
+  $('lb-reset-confirm')?.classList.add('hidden');
+  syncLeaderboardAdminUI();
+  updateLeaderboardModeButton();
   $('leaderboard-modal')?.classList.remove('hidden');
-  loadLeaderboardTab(activeLbTab);
+  loadLeaderboardTab(activeLbTab, activeLbMode);
 }
 
 function closeLeaderboardModal() {
+  $('lb-reset-confirm')?.classList.add('hidden');
   $('leaderboard-modal')?.classList.add('hidden');
 }
 
 $('btn-menu-leaderboard')?.addEventListener('click', openLeaderboardModal);
 $('btn-lobby-leaderboard')?.addEventListener('click', openLeaderboardModal);
 $('btn-lb-close')?.addEventListener('click', () => { audio.playButton(); closeLeaderboardModal(); });
-$('btn-lb-refresh')?.addEventListener('click', () => { audio.playButton(); loadLeaderboardTab(activeLbTab); });
-$('tab-lb-goals')?.addEventListener('click', () => { audio.playButton(); loadLeaderboardTab('goals'); });
-$('tab-lb-assists')?.addEventListener('click', () => { audio.playButton(); loadLeaderboardTab('assists'); });
+$('btn-lb-refresh')?.addEventListener('click', () => { audio.playButton(); loadLeaderboardTab(activeLbTab, activeLbMode); });
+$('tab-lb-goals')?.addEventListener('click', () => { audio.playButton(); loadLeaderboardTab('goals', activeLbMode); });
+$('tab-lb-assists')?.addEventListener('click', () => { audio.playButton(); loadLeaderboardTab('assists', activeLbMode); });
+$('btn-lb-mode')?.addEventListener('click', () => {
+  audio.playButton();
+  const nextMode = activeLbMode === 'total' ? 'per_match' : 'total';
+  loadLeaderboardTab(activeLbTab, nextMode);
+});
+$('btn-lb-reset')?.addEventListener('click', () => {
+  if (!isCreatorUser()) return;
+  audio.playButton();
+  $('lb-reset-confirm')?.classList.toggle('hidden');
+});
+$('btn-lb-reset-cancel')?.addEventListener('click', () => {
+  audio.playButton();
+  $('lb-reset-confirm')?.classList.add('hidden');
+});
+$('btn-lb-reset-yes')?.addEventListener('click', async () => {
+  if (!isCreatorUser()) return;
+  audio.playButton();
+  const yesBtn = $('btn-lb-reset-yes');
+  if (yesBtn) {
+    yesBtn.disabled = true;
+    yesBtn.textContent = t('lb_reset_busy');
+  }
+  const res = await resetAllLeaderboardStats();
+  if (yesBtn) {
+    yesBtn.disabled = false;
+    yesBtn.textContent = t('lb_reset_confirm_yes');
+  }
+  $('lb-reset-confirm')?.classList.add('hidden');
+  if (res.ok) {
+    syncAccountUI();
+    await loadLeaderboardTab(activeLbTab, activeLbMode);
+    showGlobalToast(t('lb_reset_success', { n: res.count }), 3600);
+  } else if (res.code === 'permission-denied' || res.code === 'forbidden') {
+    showGlobalToast(t('lb_reset_denied'), 4200);
+  } else {
+    showGlobalToast(t('lb_reset_failed'), 3800);
+  }
+});
 
 if (isInAppBrowser()) {
   showLoginError(IN_APP_HELPER_MSG);

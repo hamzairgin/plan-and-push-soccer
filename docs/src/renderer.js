@@ -2315,23 +2315,19 @@ export class GameRenderer {
           this._updateArrowRig(this.arrowPool[poolIdx++], shownPlan, true);
         }
 
-        const dColor = shownPlan.snappedFts
-          ? 0xffd43b
-          : shownPlan.snappedTargetId
-            ? 0x00f5d4
-            : shownPlan.action === 'shoot'
-              ? ACTION_COLORS.shoot
-              : shownPlan.action === 'first_time_shot'
-                ? ACTION_COLORS.first_time_shot
-                : shownPlan.action === 'pass'
-                  ? ACTION_COLORS.pass
-                  : shownPlan.action === 'dribble'
-                    ? ACTION_COLORS.dribble
-                    : 0x00f0ff;
+        const dColor =
+          shownPlan.action === 'shoot'
+            ? ACTION_COLORS.shoot
+            : shownPlan.action === 'first_time_shot'
+              ? ACTION_COLORS.first_time_shot
+              : shownPlan.action === 'pass'
+                ? ACTION_COLORS.pass
+                : shownPlan.action === 'dribble'
+                  ? ACTION_COLORS.dribble
+                  : 0x00f0ff;
         this.destMarker.visible = true;
         this.destMarker.position.set(shownPlan.p2.x, 0.09, shownPlan.p2.z);
-        const lockBoost = shownPlan.snappedTargetId ? 1.38 : 1.0;
-        this.destMarker.scale.setScalar((1 + Math.sin(this.time * (shownPlan.snappedTargetId ? 11.0 : 8.0)) * 0.16) * lockBoost);
+        this.destMarker.scale.setScalar(1 + Math.sin(this.time * 8.0) * 0.16);
         this.destMarker.material.color.setHex(dColor);
       }
     }

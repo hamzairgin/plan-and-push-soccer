@@ -1346,17 +1346,21 @@ export class MatchSimulation {
         }
         p.animPhase += Math.hypot(p.vx, p.vz) * dt * 1.9;
       } else if (p.firstTimeShot && !this.ball.ownerId && this.ball.lastTouchTeam === p.team && p.stunnedTimer <= 0) {
-        // Hold ready stance, taking only a gentle step onto an approaching teammate pass
+        // Hold ready stance, taking a controlled intercept step onto an approaching teammate pass
         const db = Math.hypot(this.ball.x - p.x, this.ball.z - p.z);
         const origDist = Math.hypot(p.x - p.ftsOriginX, p.z - p.ftsOriginZ);
-        if (db < 2.5 && db > 0.4 && origDist < 0.85) {
+        const bSpd = Math.hypot(this.ball.vx, this.ball.vz);
+        const approaching =
+          bSpd < 1.2 ||
+          ((this.ball.vx * (p.x - this.ball.x) + this.ball.vz * (p.z - this.ball.z)) / Math.max(1e-4, db * bSpd)) > 0.15;
+        if (approaching && db < 3.6 && db > 0.32 && origDist < 1.65) {
           const sx = (this.ball.x - p.x) / db;
           const sz = (this.ball.z - p.z) / db;
-          p.vx = sx * 3.4;
-          p.vz = sz * 3.4;
+          p.vx = sx * 5.2;
+          p.vz = sz * 5.2;
           p.x += p.vx * dt;
           p.z += p.vz * dt;
-          p.animPhase += 3.4 * dt * 1.4;
+          p.animPhase += 5.2 * dt * 1.4;
         } else {
           p.vx *= Math.exp(-PHYSICS.PLAYER_SLIDE_DRAG * dt);
           p.vz *= Math.exp(-PHYSICS.PLAYER_SLIDE_DRAG * dt);
@@ -1771,8 +1775,8 @@ export class MatchSimulation {
   }
 
   _resolveBallOutfieldPickups() {
-    // First-time volley ("Gelişine Şut") check has a slightly generous height & reach window!
-    if (this.ball.y > PHYSICS.PLAYER_HEIGHT + 0.35) return;
+    // First-time volley ("Gelişine Şut") check has a generous height & reach window!
+    if (this.ball.y > PHYSICS.PLAYER_HEIGHT + 0.45) return;
     for (const p of this.players) {
       if (p.role !== 'outfield') continue;
       if (p.id === this.ball.kickImmunityId && this.ball.kickImmunityTimer > 0) continue;
@@ -1784,7 +1788,7 @@ export class MatchSimulation {
 
       // Event-Chained One-Touch Shot ("Gelişine Şut"): triggers automatically on teammate pass!
       if (p.firstTimeShot && this.ball.lastTouchTeam === p.team) {
-        const volleyDist = p.radius + PHYSICS.BALL_RADIUS + 0.42;
+        const volleyDist = p.radius + PHYSICS.BALL_RADIUS + 0.68;
         if (dist < volleyDist) {
           const fts = p.firstTimeShot;
           p.firstTimeShot = null;

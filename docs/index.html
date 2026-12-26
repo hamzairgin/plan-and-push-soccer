@@ -9,9 +9,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Plan &amp; Push Soccer" />
   <meta name="theme-color" content="#0d1b2a" />
-  <link rel="manifest" href="manifest.json?v=20261226_v7" />
+  <link rel="manifest" href="manifest.json?v=20261226_v8" />
   <title>Plan &amp; Push Soccer 3D</title>
-  <link rel="stylesheet" href="styles.css?v=20261226_v7" />
+  <link rel="stylesheet" href="styles.css?v=20261226_v8" />
 </head>
 <body>
   <canvas id="game-canvas"></canvas>
@@ -146,8 +146,8 @@
       <div class="settings-section">
         <div class="section-label" data-i18n="settings_lang_label">DİL / LANGUAGE</div>
         <div class="lang-toggle-row">
-          <button id="btn-lang-tr" class="pill-btn lang-btn active" type="button">🇹🇷 Türkçe</button>
-          <button id="btn-lang-en" class="pill-btn lang-btn" type="button">🇬🇧 English</button>
+          <button id="btn-lang-tr" class="pill-btn lang-btn active" type="button"><span class="lang-code">TR</span> Türkçe</button>
+          <button id="btn-lang-en" class="pill-btn lang-btn" type="button"><span class="lang-code">EN</span> English</button>
         </div>
       </div>
 
@@ -717,10 +717,22 @@
       <div class="lb-tabs">
         <button id="tab-lb-goals" class="lb-tab active" type="button" data-i18n="lb_tab_goals">⚽ Gol Krallığı</button>
         <button id="tab-lb-assists" class="lb-tab" type="button" data-i18n="lb_tab_assists">🎯 Asist Krallığı</button>
+        <button id="btn-lb-mode" class="lb-tab lb-mode-btn" type="button" data-mode="total">📊 Toplam</button>
       </div>
 
       <div id="lb-status" class="lb-status hidden"></div>
       <div id="lb-list" class="lb-list"></div>
+
+      <div id="lb-admin-bar" class="lb-admin-bar hidden">
+        <button id="btn-lb-reset" class="lb-reset-btn" type="button" data-i18n="lb_reset_btn">🗑️ Sıralamayı Sıfırla</button>
+        <div id="lb-reset-confirm" class="lb-reset-confirm hidden">
+          <div class="lb-reset-confirm-text" data-i18n="lb_reset_confirm">Tüm sunucu sıralamasını ve oyuncu istatistiklerini sıfırlamak istediğine emin misin?</div>
+          <div class="lb-reset-confirm-actions">
+            <button id="btn-lb-reset-cancel" class="sec-btn lb-confirm-btn" type="button" data-i18n="btn_cancel">İptal</button>
+            <button id="btn-lb-reset-yes" class="lb-reset-yes-btn lb-confirm-btn" type="button" data-i18n="lb_reset_confirm_yes">Evet, Sıfırla</button>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -746,7 +758,7 @@
 
   <div id="global-toast" class="global-toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="vendor/peerjs.min.js?v=20261226_v7"></script>
-  <script type="module" src="src/main.js?v=20261226_v7"></script>
+  <script src="vendor/peerjs.min.js?v=20261226_v8"></script>
+  <script type="module" src="src/main.js?v=20261226_v8"></script>
 </body>
 </html>

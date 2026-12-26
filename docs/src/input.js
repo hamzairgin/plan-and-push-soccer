@@ -14,7 +14,6 @@ export class InputController {
     this.isDragging = false;
     this.aimTarget = null;
     this.previewPlan = null;
-    this.lockedPassTargetId = null;
 
     this.keys = new Set();
     this.lastGkDir = 0;
@@ -50,7 +49,6 @@ export class InputController {
     this.isDragging = false;
     this.aimTarget = null;
     this.previewPlan = null;
-    this.lockedPassTargetId = null;
     this.offballAction = 'move';
     this.hitX = 0;
     this.hitY = 0;
@@ -100,7 +98,6 @@ export class InputController {
     if (action !== 'shoot' && action !== 'pass' && action !== 'dribble') return;
     this.selectedAction = action;
     const ctx = this.callbacks.getContext();
-    if (action !== 'pass') this.lockedPassTargetId = null;
     if (ctx && ctx.phase === 'plan' && ctx.localPlayer && (ctx.localPlayer.role === 'outfield' || ctx.isCarrier) && ctx.isCarrier) {
       if (!this.aimTarget && ctx.localPlayer.plan) {
         this.aimTarget = { x: ctx.localPlayer.plan.p2.x, z: ctx.localPlayer.plan.p2.z };
@@ -125,84 +122,6 @@ export class InputController {
     return this.selectedAction;
   }
 
-  _findSnappedPassTarget(ctx, rawTarget) {
-    const p = ctx.localPlayer;
-    const mates = ctx.teammates || [];
-    if (!p || mates.length === 0 || !rawTarget) {
-      this.lockedPassTargetId = null;
-      return null;
-    }
-
-    const aimDx = rawTarget.x - p.x;
-    const aimDz = rawTarget.z - p.z;
-    const aimLen = Math.hypot(aimDx, aimDz);
-    if (aimLen < 0.75) {
-      this.lockedPassTargetId = null;
-      return null;
-    }
-    const aimAng = Math.atan2(aimDz, aimDx);
-    const angleDiff = (a, b) => {
-      let d = a - b;
-      while (d > Math.PI) d -= Math.PI * 2;
-      while (d < -Math.PI) d += Math.PI * 2;
-      return Math.abs(d);
-    };
-
-    const getCandidate = (m) => {
-      const isFts = Boolean(m.plan?.action === 'first_time_shot' || m.hasFirstTimeShot);
-      const tx = isFts ? m.x : (m.plan?.p2 ? m.plan.p2.x : m.x);
-      const tz = isFts ? m.z : (m.plan?.p2 ? m.plan.p2.z : m.z);
-      const dist = Math.hypot(rawTarget.x - tx, rawTarget.z - tz);
-      const ang = Math.atan2(tz - p.z, tx - p.x);
-      const aDiff = angleDiff(aimAng, ang);
-      const entryR = isFts ? 3.8 : 3.2;
-      const entryDeg = (isFts ? 16 : 13.5) * (Math.PI / 180);
-      return {
-        id: m.id,
-        x: tx,
-        z: tz,
-        isFts,
-        dist,
-        aDiff,
-        entryR,
-        releaseR: entryR * 1.45,
-        entryDeg,
-        releaseDeg: entryDeg * 1.45,
-      };
-    };
-
-    // Hysteresis: keep existing locked target until pointer clearly leaves the wider release zone!
-    if (this.lockedPassTargetId) {
-      const curMate = mates.find((m) => m.id === this.lockedPassTargetId);
-      if (curMate) {
-        const c = getCandidate(curMate);
-        if (c.dist <= c.releaseR || (c.aDiff <= c.releaseDeg && aimLen >= 2.2)) {
-          return c;
-        }
-      }
-      this.lockedPassTargetId = null;
-    }
-
-    let best = null;
-    let bestScore = Infinity;
-    for (const m of mates) {
-      const c = getCandidate(m);
-      const inZone = c.dist <= c.entryR || (c.aDiff <= c.entryDeg && aimLen >= 2.2);
-      if (!inZone) continue;
-      // Prioritize Gelişine Şut teammates slightly when both are inside capture radius
-      const score = c.dist - (c.isFts ? 1.15 : 0);
-      if (score < bestScore) {
-        bestScore = score;
-        best = c;
-      }
-    }
-
-    if (best) {
-      this.lockedPassTargetId = best.id;
-    }
-    return best;
-  }
-
   _rebuildPreview(ctx) {
     const p = ctx.localPlayer;
     if (!p || !this.aimTarget) {
@@ -211,34 +130,14 @@ export class InputController {
     }
     const action = this._getEffectiveAction(ctx);
     const isBallStrike = action === 'shoot' || action === 'first_time_shot' || action === 'pass';
-    let targetPt = this.aimTarget;
-    let snappedTargetId = null;
-    let snappedFts = false;
-
-    if (action === 'pass' && ctx.isCarrier) {
-      const snap = this._findSnappedPassTarget(ctx, this.aimTarget);
-      if (snap) {
-        targetPt = { x: snap.x, z: snap.z };
-        snappedTargetId = snap.id;
-        snappedFts = snap.isFts;
-      }
-    } else {
-      this.lockedPassTargetId = null;
-    }
-
-    const plan = buildPlanFromAim(
+    this.previewPlan = buildPlanFromAim(
       { x: p.x, z: p.z },
-      targetPt,
+      this.aimTarget,
       action,
       ctx.pitch,
       isBallStrike ? this.hitX : 0,
       isBallStrike ? this.hitY : 0
     );
-    if (plan && snappedTargetId) {
-      plan.snappedTargetId = snappedTargetId;
-      plan.snappedFts = snappedFts;
-    }
-    this.previewPlan = plan;
   }
 
   _handlePointerDown(e) {
