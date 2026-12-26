@@ -2008,14 +2008,19 @@ html, body {
 
 @media (max-height: 520px) {
   .char-modal-card {
-    padding: 10px 14px;
-    max-height: 95dvh;
+    padding: 8px 14px;
+    max-height: 96dvh;
+    gap: 6px;
   }
   .char-layout {
-    grid-template-columns: 190px 1fr;
+    grid-template-columns: 196px 1fr;
     gap: 10px;
+    align-items: stretch;
   }
-  #char-preview-canvas { height: 195px; }
+  .char-preview-col { gap: 4px; min-height: 0; }
+  .char-preview-box { flex: 1 1 auto; min-height: 0; }
+  #char-preview-canvas { height: 100%; max-height: 158px; }
+  .char-guest-note { font-size: 9px; line-height: 1.2; padding: 3px 6px; flex-shrink: 0; }
   .char-controls-col { max-height: 225px; gap: 6px; }
   .char-pill { font-size: 10px; padding: 4px; }
   .swatch-btn { width: 22px; height: 22px; border-width: 2px; }

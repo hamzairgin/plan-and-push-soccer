@@ -1,7 +1,7 @@
 // Main application controller wiring menus, Training Mode, Dual-Channel PeerJS 60 FPS Multiplayer,
 // interactive Ball Strike Point widget, Graphics toggle (High/Low), and FPS & Ping telemetry.
-import * as THREE from '../vendor/three.module.js?v=20261226_fix1';
-import { ARENAS, DEFAULT_ARENA, PHYSICS, PITCH_CONFIGS, canUseFirstTimeShot, sanitizeArenaId } from './constants.js?v=20261226_fix1';
+import * as THREE from '../vendor/three.module.js?v=20261226_charv2';
+import { ARENAS, DEFAULT_ARENA, PHYSICS, PITCH_CONFIGS, canUseFirstTimeShot, sanitizeArenaId } from './constants.js?v=20261226_charv2';
 import {
   BOOT_COLORS,
   DEFAULT_APPEARANCE,
@@ -17,14 +17,14 @@ import {
   pickContrastingKit,
   sanitizeAppearance,
   sanitizeKitId,
-} from './kits.js?v=20261226_fix1';
-import { MatchSimulation } from './simulation.js?v=20261226_fix1';
-import { GameRenderer } from './renderer.js?v=20261226_fix1';
-import { InputController } from './input.js?v=20261226_fix1';
-import { ArcadeAudio } from './audio.js?v=20261226_fix1';
-import { PeerMultiplayer } from './network.js?v=20261226_fix1';
-import { buildPlanFromAim } from './math.js?v=20261226_fix1';
-import { getLang, setLang, t, applyDomTranslations } from './i18n.js?v=20261226_fix1';
+} from './kits.js?v=20261226_charv2';
+import { MatchSimulation } from './simulation.js?v=20261226_charv2';
+import { GameRenderer } from './renderer.js?v=20261226_charv2';
+import { InputController } from './input.js?v=20261226_charv2';
+import { ArcadeAudio } from './audio.js?v=20261226_charv2';
+import { PeerMultiplayer } from './network.js?v=20261226_charv2';
+import { buildPlanFromAim } from './math.js?v=20261226_charv2';
+import { getLang, setLang, t, applyDomTranslations } from './i18n.js?v=20261226_charv2';
 import {
   ROUND_KEYS,
   createTournament,
@@ -32,7 +32,7 @@ import {
   getPlayerCurrentMatch,
   getTeamById,
   recordPlayerMatchAndAdvance,
-} from './tournament.js?v=20261226_fix1';
+} from './tournament.js?v=20261226_charv2';
 import {
   subscribeAuthState,
   signInWithGoogle,
@@ -47,8 +47,8 @@ import {
   fetchLeaderboard,
   resetAllLeaderboardStats,
   refreshUserProfile,
-} from '../firebase-auth.js?v=20261226_fix1';
-import { validateUsername } from '../profanity-filter.js?v=20261226_fix1';
+} from '../firebase-auth.js?v=20261226_charv2';
+import { validateUsername } from '../profanity-filter.js?v=20261226_charv2';
 
 const $ = (id) => document.getElementById(id);
 
@@ -2327,6 +2327,7 @@ let previewRenderer = null;
 let previewScene = null;
 let previewCamera = null;
 let previewMesh = null;
+let previewBuilt = null;
 let previewMeshKey = '';
 let previewRaf = null;
 let previewYaw = -0.35;
@@ -2359,8 +2360,8 @@ function initCharPreview3D() {
   previewScene.add(disc);
 
   previewCamera = new THREE.PerspectiveCamera(36, (c.clientWidth || 260) / (c.clientHeight || 270), 0.1, 30);
-  previewCamera.position.set(0, 1.35, 3.85);
-  previewCamera.lookAt(0, 0.92, 0);
+  previewCamera.position.set(0, 1.36, 3.68);
+  previewCamera.lookAt(0, 1.0, 0);
 
   c.addEventListener('pointerdown', (e) => {
     previewDragging = true;
@@ -2389,6 +2390,7 @@ function updateCharPreviewMesh() {
     kitId,
     appearance: charDraft,
   });
+  previewBuilt = built;
   previewMesh = built.group;
   previewMeshKey = key;
   // Turn front (+X) toward preview camera (+Z) at yaw=0
@@ -2400,7 +2402,7 @@ function startCharPreviewLoop() {
   initCharPreview3D();
   updateCharPreviewMesh();
   if (previewRaf) return;
-  const tick = () => {
+  const tick = (nowMs) => {
     if ($('character-modal').classList.contains('hidden')) {
       previewRaf = null;
       return;
@@ -2408,6 +2410,16 @@ function startCharPreviewLoop() {
     previewRaf = requestAnimationFrame(tick);
     if (!previewDragging) previewYaw += 0.004;
     if (previewMesh) previewMesh.rotation.y = Math.PI * 0.5 + previewYaw;
+    if (previewBuilt?.rig) {
+      const t = (nowMs || performance.now()) * 0.001;
+      const b = Math.sin(t * 2.6);
+      previewBuilt.rig.position.y = b * 0.022;
+      previewBuilt.headPivot.rotation.y = Math.sin(t * 1.1) * 0.1;
+      previewBuilt.leftArm.rotation.set(0.24, 0, 0.07 + b * 0.04);
+      previewBuilt.rightArm.rotation.set(-0.24, 0, 0.07 - b * 0.04);
+      previewBuilt.leftLeg.rotation.z = 0.025;
+      previewBuilt.rightLeg.rotation.z = -0.025;
+    }
     const c = $('char-preview-canvas');
     if (c && previewRenderer && previewCamera) {
       const w = Math.max(100, c.clientWidth || 260);

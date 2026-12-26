@@ -1,5 +1,5 @@
 // Bright 3D overhead renderer with 3 custom procedural arenas: Sokak, Halisaha, Orman (Three.js)
-import * as THREE from '../vendor/three.module.js?v=20261226_fix1';
+import * as THREE from '../vendor/three.module.js?v=20261226_charv2';
 import {
   ACTION_COLORS,
   DEFAULT_ARENA,
@@ -7,9 +7,9 @@ import {
   TEAM_COLORS,
   getMaxRangeForAction,
   sanitizeArenaId,
-} from './constants.js?v=20261226_fix1';
-import { buildArcLengthTable, clamp, evalGkArc, sample3DTrajectory } from './math.js?v=20261226_fix1';
-import { t } from './i18n.js?v=20261226_fix1';
+} from './constants.js?v=20261226_charv2';
+import { buildArcLengthTable, clamp, evalGkArc, sample3DTrajectory } from './math.js?v=20261226_charv2';
+import { t } from './i18n.js?v=20261226_charv2';
 import {
   DEFAULT_TEAM_KITS,
   TEAM_KITS,
@@ -17,7 +17,7 @@ import {
   buildToyCharacterMesh,
   pickGkKit,
   sanitizeKitId,
-} from './kits.js?v=20261226_fix1';
+} from './kits.js?v=20261226_charv2';
 
 function createSeededRng(seed) {
   let s = seed % 2147483647;
@@ -2133,69 +2133,168 @@ export class GameRenderer {
       mesh.visible = true;
 
       mesh.position.set(p.x, 0, p.z);
-      const { rig, leftFoot, rightFoot } = mesh.userData;
+      const ud = mesh.userData;
+      const { rig, torsoGroup, headPivot, leftArm, rightArm, leftLeg, rightLeg } = ud;
+      if (ud.phaseSeed === undefined) {
+        let h = 0;
+        const pid = String(p.id || '');
+        for (let ci = 0; ci < pid.length; ci++) h = (h * 31 + pid.charCodeAt(ci)) % 997;
+        ud.phaseSeed = (h / 997) * Math.PI * 2;
+      }
+      const phaseSeed = ud.phaseSeed;
+      const tNow = this.time;
+
       // Rotate rig so local +X faces (cos(facing), sin(facing))
       rig.rotation.y = -p.facing;
 
-      // Waddle & squash-and-stretch animations
       const spd = Math.hypot(p.vx || 0, p.vz || 0);
-      const waddle = Math.min(1, spd / 5.0);
-      const bob = Math.abs(Math.sin(p.animPhase || 0)) * 0.16 * waddle;
-      rig.position.y = bob;
-      rig.rotation.z = Math.sin(p.animPhase || 0) * 0.08 * waddle;
+      const runAmt = Math.min(1, spd / 5.5);
+      const stride = p.animPhase || 0;
+      const sinStride = Math.sin(stride);
+      const isGoalCelebrating = snapshot.phase === 'goal' && snapshot.lastScorerTeam === p.team;
 
-      if (p.kickAnim > 0) {
-        const stretch = 1 + Math.sin(p.kickAnim * Math.PI) * 0.24;
-        rig.rotation.x = 0;
-        rig.scale.set(stretch, 1 / Math.sqrt(stretch), stretch);
-      } else if (p.bumpAnim > 0) {
-        const pop = 1 + Math.sin(p.bumpAnim * Math.PI) * 0.18;
-        rig.rotation.x = 0;
-        rig.scale.set(pop, 0.85, pop);
+      // Reset baseline transforms cleanly (zero per-frame allocations)
+      rig.position.y = 0;
+      rig.rotation.x = 0;
+      rig.rotation.z = 0;
+      rig.scale.set(1, 1, 1);
+      torsoGroup.rotation.y = 0;
+      headPivot.rotation.set(0, 0, 0);
+      leftArm.rotation.set(0.22, 0, 0);
+      rightArm.rotation.set(-0.22, 0, 0);
+      leftLeg.rotation.set(0, 0, 0);
+      rightLeg.rotation.set(0, 0, 0);
+
+      if (isGoalCelebrating) {
+        // Joyful arms-raised bouncing celebration hop for the scoring team!
+        const hopWave = Math.sin(tNow * 9.5 + phaseSeed);
+        rig.position.y = Math.abs(hopWave) * 0.42;
+        rig.rotation.z = Math.sin(tNow * 4.8 + phaseSeed) * 0.08;
+        leftArm.rotation.set(0.32, 0, 2.45 + Math.sin(tNow * 12 + phaseSeed) * 0.22);
+        rightArm.rotation.set(-0.32, 0, 2.45 - Math.sin(tNow * 12 + phaseSeed) * 0.22);
+        leftLeg.rotation.z = 0.28 * hopWave;
+        rightLeg.rotation.z = -0.28 * hopWave;
+        headPivot.rotation.z = 0.08 + Math.sin(tNow * 8 + phaseSeed) * 0.06;
       } else if ((p.gkJumpTimer || 0) > 0) {
-        // Vertical reaching high-ball jump save!
+        // Goalkeeper vertical reaching high-ball jump save!
         const jDur = PHYSICS.GK_JUMP_DURATION || 0.44;
         const progress = clamp(1 - p.gkJumpTimer / jDur, 0, 1);
-        const jumpY = Math.sin(progress * Math.PI) * 1.18;
-        rig.rotation.x = 0;
+        const jumpY = Math.sin(progress * Math.PI) * 1.15;
         rig.position.y = jumpY;
-        rig.scale.set(0.92, 1.16, 0.94);
+        rig.rotation.z = 0.06;
+        leftArm.rotation.set(0.18, 0, 2.65);
+        rightArm.rotation.set(-0.18, 0, 2.65);
+        leftLeg.rotation.z = -0.28 * Math.sin(progress * Math.PI);
+        rightLeg.rotation.z = 0.24 * Math.sin(progress * Math.PI);
+        headPivot.rotation.z = 0.16;
       } else if (p.gkDiveTimer > 0) {
         if (p.gkDiveDir === 0) {
           // Dead-center quick low spread block!
-          rig.rotation.x = 0;
-          rig.position.y = 0;
-          rig.scale.set(0.95, 0.72, 1.48);
+          rig.position.y = -0.10;
+          rig.rotation.z = -0.16;
+          leftArm.rotation.set(1.05, 0, 0.55);
+          rightArm.rotation.set(-1.05, 0, 0.55);
+          leftLeg.rotation.x = 0.34;
+          rightLeg.rotation.x = -0.34;
         } else {
-          // Short controlled hop-and-stretch (~60 deg lean + subtle parabolic hop) along the arc
+          // Short controlled hop-and-stretch (~60 deg lean + full reaching dive arm) along arc
           const localDiveSign = (Math.cos(p.facing) >= 0 ? 1 : -1) * Math.sign(p.gkDiveDir);
           const diveDur = PHYSICS.GK_DIVE_DURATION || 0.36;
           const progress = clamp(1 - p.gkDiveTimer / diveDur, 0, 1);
           const leanEase = clamp(progress / 0.22, 0.35, 1);
           const hopY = Math.sin(progress * Math.PI) * 0.34;
           rig.rotation.x = localDiveSign * 1.05 * leanEase;
-          rig.position.y = 0.05 + hopY;
-          rig.scale.set(1.0, 1.08, 1.06);
+          rig.position.y = 0.08 + hopY;
+          if (localDiveSign < 0) {
+            leftArm.rotation.set(0.16, 0, 2.48);
+            rightArm.rotation.set(-0.72, 0, 0.55);
+          } else {
+            rightArm.rotation.set(-0.16, 0, 2.48);
+            leftArm.rotation.set(0.72, 0, 0.55);
+          }
+          leftLeg.rotation.z = -0.22;
+          rightLeg.rotation.z = 0.22;
         }
       } else if (p.gkRecoverTimer > 0) {
-        // Brief smooth recovery returning upright
         const frac = clamp(p.gkRecoverTimer / (PHYSICS.GK_RECOVER_DURATION || 0.22), 0, 1);
         if (p.gkDiveDir === 0) {
-          rig.rotation.x = 0;
-          rig.scale.set(1, 1 - 0.25 * frac, 1 + 0.35 * frac);
+          rig.position.y = -0.10 * frac;
+          leftArm.rotation.set(0.22 + 0.8 * frac, 0, 0.4 * frac);
+          rightArm.rotation.set(-0.22 - 0.8 * frac, 0, 0.4 * frac);
         } else {
           const localDiveSign = (Math.cos(p.facing) >= 0 ? 1 : -1) * Math.sign(p.gkDiveDir);
           rig.rotation.x = localDiveSign * 1.05 * frac;
-          rig.position.y = 0.05 * frac;
-          rig.scale.set(1, 1 + 0.08 * frac, 1 + 0.06 * frac);
+          rig.position.y = 0.08 * frac;
+          leftArm.rotation.set(0.22, 0, 1.3 * frac);
+          rightArm.rotation.set(-0.22, 0, 1.3 * frac);
         }
+      } else if (p.kickAnim > 0) {
+        // Snappy kick backswing -> crisp forward strike follow-through + counter-swinging arm
+        const k = p.kickAnim;
+        let kickSwing;
+        let twist;
+        if (k > 0.65) {
+          const bk = (k - 0.65) / 0.35;
+          kickSwing = -0.95 * (1 - bk);
+          twist = -0.28 * (1 - bk);
+        } else {
+          const fw = 1 - k / 0.65;
+          kickSwing = -0.95 + Math.sin(fw * Math.PI * 0.62) * 2.15;
+          twist = -0.28 + Math.sin(fw * Math.PI * 0.62) * 0.58;
+        }
+        rig.position.y = Math.sin(k * Math.PI) * 0.08;
+        rig.rotation.z = -0.14;
+        torsoGroup.rotation.y = twist;
+        rightLeg.rotation.z = kickSwing;
+        leftLeg.rotation.z = -0.24 * Math.sin(k * Math.PI);
+        leftArm.rotation.z = 0.92 * Math.sin(k * Math.PI);
+        rightArm.rotation.z = -0.58 * Math.sin(k * Math.PI);
+        headPivot.rotation.y = -twist * 0.5;
+      } else if (p.bumpAnim > 0) {
+        const pop = Math.sin(p.bumpAnim * Math.PI);
+        rig.position.y = pop * 0.07;
+        rig.rotation.z = pop * 0.22;
+        leftArm.rotation.set(0.68, 0, -0.35 * pop);
+        rightArm.rotation.set(-0.68, 0, -0.35 * pop);
+        leftLeg.rotation.z = -0.25 * pop;
+        rightLeg.rotation.z = 0.25 * pop;
+      } else if (p.role === 'gk') {
+        // Athletic crouched GK ready stance with gloved hands forward & arc side-stepping
+        const breathe = Math.sin(tNow * 3.4 + phaseSeed);
+        const slideStep = Math.sin(stride) * 0.35 * runAmt;
+        rig.position.y = -0.04 + breathe * 0.018 + Math.abs(Math.sin(stride)) * 0.06 * runAmt;
+        rig.rotation.z = -0.14;
+        leftArm.rotation.set(0.46, 0, 0.72 + breathe * 0.04);
+        rightArm.rotation.set(-0.46, 0, 0.72 - breathe * 0.04);
+        leftLeg.rotation.x = 0.16 + slideStep * 0.4;
+        rightLeg.rotation.x = -0.16 - slideStep * 0.4;
+        leftLeg.rotation.z = 0.14;
+        rightLeg.rotation.z = -0.14;
+        headPivot.rotation.z = 0.10;
+      } else if (runAmt > 0.08) {
+        // Energetic running cycle: counter-swinging arms & legs + athletic forward lean
+        const bob = Math.abs(sinStride) * 0.14 * runAmt;
+        rig.position.y = bob;
+        rig.rotation.z = -0.14 * runAmt;
+        rig.rotation.x = sinStride * 0.045 * runAmt;
+        torsoGroup.rotation.y = -sinStride * 0.16 * runAmt;
+        leftLeg.rotation.z = sinStride * 0.78 * runAmt;
+        rightLeg.rotation.z = -sinStride * 0.78 * runAmt;
+        leftArm.rotation.z = -sinStride * 0.68 * runAmt;
+        rightArm.rotation.z = sinStride * 0.68 * runAmt;
+        headPivot.rotation.y = sinStride * 0.1 * runAmt;
+        headPivot.rotation.z = 0.08 * runAmt;
       } else {
-        rig.rotation.x = 0;
-        rig.scale.set(1, 1, 1);
+        // Outfield idle: subtle athletic ready-stance breathing bob & attentive head scan
+        const breathe = Math.sin(tNow * 2.8 + phaseSeed);
+        rig.position.y = breathe * 0.024;
+        rig.rotation.z = -0.025;
+        leftArm.rotation.set(0.24, 0, 0.06 + breathe * 0.035);
+        rightArm.rotation.set(-0.24, 0, 0.06 - breathe * 0.035);
+        leftLeg.rotation.z = 0.03;
+        rightLeg.rotation.z = -0.03;
+        headPivot.rotation.y = Math.sin(tNow * 1.1 + phaseSeed) * 0.12;
       }
-
-      leftFoot.position.x = 0.12 + Math.sin(p.animPhase || 0) * 0.16 * waddle;
-      rightFoot.position.x = 0.12 - Math.sin(p.animPhase || 0) * 0.16 * waddle;
     }
 
     for (const [id, mesh] of this.playerMeshes.entries()) {
